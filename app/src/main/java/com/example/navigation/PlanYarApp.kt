@@ -51,9 +51,9 @@ import com.example.features.activities.ActivitiesScreen
 import com.example.features.activities.ActivityFormScreen
 import com.example.features.assistant.AssistantScreen
 import com.example.features.assistant.OfflineAiSetupScreen
-import com.example.features.drawer.AboutAndGuideScreen
 import com.example.features.drawer.AppGuideScreen
 import com.example.features.drawer.CategoriesScreen
+import com.example.features.drawer.DrawerSupportScreen
 import com.example.features.drawer.SettingsScreen
 import com.example.features.drawer.SupportScreen
 import com.example.features.drawer.ThemeCustomizationScreen
@@ -202,9 +202,9 @@ fun PlanYarApp(
                                 scope.launch { drawerState.close() }
                                 navController.navigate(Routes.GUIDE)
                             },
-                            onOpenAbout = {
+                            onOpenDrawerSupport = {
                                 scope.launch { drawerState.close() }
-                                navController.navigate(Routes.ABOUT)
+                                navController.navigate(Routes.DRAWER_SUPPORT)
                             },
                             onOpenSettings = {
                                 scope.launch { drawerState.close() }
@@ -611,14 +611,8 @@ fun PlanYarApp(
                 )
             }
 
-            composable(Routes.ABOUT) {
-                AboutAndGuideScreen(
-                    onReopenOnboarding = {
-                        viewModel.reopenOnboarding()
-                        navController.navigate(Routes.ONBOARDING) {
-                            popUpTo(Routes.MAIN) { inclusive = true }
-                        }
-                    },
+            composable(Routes.DRAWER_SUPPORT) {
+                DrawerSupportScreen(
                     onBack = { navController.popBackStack() }
                 )
             }

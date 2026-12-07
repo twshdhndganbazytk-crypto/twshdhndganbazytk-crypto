@@ -1,5 +1,6 @@
 package com.example.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,12 +27,11 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Loop
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,7 +53,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.theme.DangerRed
@@ -76,7 +80,7 @@ fun PlanYarDrawerSheet(
     onOpenCategories: () -> Unit,
     onOpenThemeCustomization: () -> Unit,
     onOpenGuide: () -> Unit,
-    onOpenAbout: () -> Unit,
+    onOpenDrawerSupport: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onExitApp: () -> Unit
 ) {
@@ -225,28 +229,48 @@ fun PlanYarDrawerSheet(
             Spacer(modifier = Modifier.weight(1f))
             Spacer(modifier = Modifier.height(18.dp))
 
-            // Bottom circular local capability badges (replaces external social links with working local actions)
-            Row(
+            val supportLabel = stringResource(R.string.drawer_support_button)
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally)
+                    .padding(bottom = 10.dp),
+                contentAlignment = Alignment.Center
             ) {
-                DrawerFooterCircleButton(
-                    icon = Icons.Filled.Shield,
-                    contentDescription = "حریم خصوصی محلی",
-                    onClick = onOpenAbout
-                )
-                DrawerFooterCircleButton(
-                    icon = Icons.Filled.BarChart,
-                    contentDescription = "گزارش آمار",
-                    onClick = onOpenStats
-                )
-                DrawerFooterCircleButton(
-                    icon = Icons.Filled.Check,
-                    contentDescription = "روتین‌های روزانه",
-                    onClick = onOpenRoutines
-                )
+                Surface(
+                    onClick = onOpenDrawerSupport,
+                    shape = CircleShape,
+                    color = DarkSurfaceElevated,
+                    border = BorderStroke(1.5.dp, accent.primary.copy(alpha = 0.45f)),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .size(80.dp)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = supportLabel
+                        }
+                        .testTag("drawer_footer_support_button")
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SupportAgent,
+                            contentDescription = null,
+                            tint = accent.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = supportLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     }
@@ -327,29 +351,6 @@ private fun DrawerMenuRow(
             tint = TextSecondary,
             modifier = Modifier.size(20.dp)
         )
-    }
-}
-
-@Composable
-private fun DrawerFooterCircleButton(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = DarkSurfaceElevated,
-        modifier = Modifier.size(44.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = TextSecondary,
-                modifier = Modifier.size(20.dp)
-            )
-        }
     }
 }
 

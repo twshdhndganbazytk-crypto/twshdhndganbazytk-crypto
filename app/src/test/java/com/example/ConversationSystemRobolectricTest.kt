@@ -397,7 +397,7 @@ class ConversationSystemRobolectricTest {
                     onOpenCategories = {},
                     onOpenThemeCustomization = {},
                     onOpenGuide = { guideClicked = true },
-                    onOpenAbout = {},
+                    onOpenDrawerSupport = {},
                     onOpenSettings = {},
                     onExitApp = {}
                 )

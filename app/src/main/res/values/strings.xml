@@ -5,6 +5,7 @@
     <string name="nav_habits">عادت ها</string>
     <string name="nav_goals">هدف ها</string>
     <string name="nav_assistant">دستیار</string>
+    <string name="drawer_support_button">پشتیبانی</string>
     <string name="empty_activities">هیچ فعالیتی هنوز ایجاد نشده است!</string>
     <string name="empty_habits">هیچ عادتی هنوز ثبت نشده است</string>
     <string name="empty_goals">هیچ هدفی هنوز ثبت نشده است</string>

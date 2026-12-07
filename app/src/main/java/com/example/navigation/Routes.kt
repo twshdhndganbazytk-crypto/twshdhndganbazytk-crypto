@@ -21,9 +21,9 @@ object Routes {
     const val CATEGORIES = "categories"
     const val THEME_CUSTOMIZATION = "theme_customization"
     const val SETTINGS = "settings"
-    const val SUPPORT = "support"
+    const val SUPPORT = "settings_support"
+    const val DRAWER_SUPPORT = "drawer_support"
     const val GUIDE = "guide"
-    const val ABOUT = "about"
 
     fun goalForm(goalId: Long? = null): String =
         if (goalId != null) "goal_form?goalId=$goalId" else "goal_form"

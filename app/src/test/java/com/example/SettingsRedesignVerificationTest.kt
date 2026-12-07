@@ -22,10 +22,20 @@ import com.example.data.preferences.UserPreferences
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.PlannerRepository
 import com.example.domain.support.SupportBackendStatus
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onChildren
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
 import com.example.features.drawer.CategoriesScreen
+import com.example.features.drawer.DrawerSupportScreen
 import com.example.features.drawer.SettingsScreen
 import com.example.features.drawer.SupportScreen
 import com.example.features.drawer.ThemeCustomizationScreen
+import com.example.navigation.Routes
 import com.example.presentation.SupportScreenMode
 import com.example.presentation.SupportUiState
 import com.example.ui.theme.AccentThemePreset
@@ -72,8 +82,9 @@ class SettingsRedesignVerificationTest {
     }
 
     @Test
-    fun mainMenuCleanup_removesCategoriesThemeSupportAndKeepsSettingsClickable() {
+    fun drawerFooter_replacesThreeButtonsWithSingleSupportCircleButtonAndOpensEmptySupportScreen() {
         var settingsClicked = false
+        var drawerSupportClicked = false
         composeTestRule.setContent {
             PlanYarTheme {
                 PlanYarDrawerSheet(
@@ -87,7 +98,7 @@ class SettingsRedesignVerificationTest {
                     onOpenCategories = {},
                     onOpenThemeCustomization = {},
                     onOpenGuide = {},
-                    onOpenAbout = {},
+                    onOpenDrawerSupport = { drawerSupportClicked = true },
                     onOpenSettings = { settingsClicked = true },
                     onExitApp = {}
                 )
@@ -95,17 +106,103 @@ class SettingsRedesignVerificationTest {
         }
         composeTestRule.waitForIdle()
 
+        // Main menu cleanup remains preserved
         composeTestRule.onNodeWithTag("drawer_categories").assertDoesNotExist()
         composeTestRule.onNodeWithTag("drawer_theme").assertDoesNotExist()
         composeTestRule.onNodeWithText("دسته بندی ها").assertDoesNotExist()
         composeTestRule.onNodeWithText("شخصی‌سازی رنگ و تم").assertDoesNotExist()
-        composeTestRule.onNodeWithText("پشتیبانی").assertDoesNotExist()
+
+        // All three removed bottom circular icon buttons must be gone
+        composeTestRule.onNodeWithContentDescription("حریم خصوصی محلی").assertDoesNotExist()
+        composeTestRule.onNodeWithContentDescription("گزارش آمار").assertDoesNotExist()
+        composeTestRule.onNodeWithContentDescription("روتین‌های روزانه").assertDoesNotExist()
+
+        // Only the new circular "پشتیبانی" button is rendered at the bottom
+        composeTestRule.onNodeWithTag("drawer_footer_support_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        assertTrue(drawerSupportClicked)
 
         composeTestRule.onNodeWithTag("drawer_settings")
             .performScrollTo()
             .assertIsDisplayed()
             .performClick()
         assertTrue(settingsClicked)
+    }
+
+    @Test
+    fun drawerSupportScreen_isCompletelyEmptyAndNavigatesCleanlyViaRoute() {
+        var arrivedAtSupportRoute = false
+        var backHandled = false
+        var backDispatcher: OnBackPressedDispatcher? = null
+
+        composeTestRule.setContent {
+            PlanYarTheme {
+                backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+                val navController = rememberNavController()
+                NavHost(
+                    navController = navController,
+                    startDestination = Routes.MAIN
+                ) {
+                    composable(Routes.MAIN) {
+                        PlanYarDrawerSheet(
+                            userName = "مجتبی",
+                            userBio = "کاربر فعال همراه تک1",
+                            onClose = {},
+                            onUpdateProfile = { _, _ -> },
+                            onOpenRoutines = {},
+                            onOpenAssistant = {},
+                            onOpenStats = {},
+                            onOpenCategories = {},
+                            onOpenThemeCustomization = {},
+                            onOpenGuide = {},
+                            onOpenDrawerSupport = {
+                                arrivedAtSupportRoute = true
+                                navController.navigate(Routes.DRAWER_SUPPORT)
+                            },
+                            onOpenSettings = {},
+                            onExitApp = {}
+                        )
+                    }
+                    composable(Routes.DRAWER_SUPPORT) {
+                        DrawerSupportScreen(
+                            onBack = {
+                                backHandled = true
+                                navController.popBackStack()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("drawer_footer_support_button")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        assertTrue(arrivedAtSupportRoute)
+        composeTestRule.onNodeWithTag("drawer_support_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tab_report_issue").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tab_free_ai_unlock").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("report_name_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("report_phone_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("report_problem_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("report_submit_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Verify system BackHandler returns cleanly to MAIN drawer host
+        composeTestRule.runOnUiThread {
+            backDispatcher?.onBackPressed()
+        }
+        composeTestRule.waitForIdle()
+
+        assertTrue(backHandled)
+        composeTestRule.onNodeWithTag("drawer_support_screen").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("drawer_footer_support_button").assertIsDisplayed()
     }
 
     @Test

@@ -30,11 +30,8 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -71,7 +68,6 @@ import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DarkSurfaceElevated
 import com.example.ui.theme.LocalAccentTheme
 import com.example.ui.theme.LocalIsDarkTheme
-import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThemeMode
@@ -580,74 +576,6 @@ private fun CategoryFormDialog(
             }
         }
     )
-}
-
-@Composable
-fun AboutAndGuideScreen(
-    onReopenOnboarding: () -> Unit,
-    onBack: () -> Unit
-) {
-    val accent = LocalAccentTheme.current
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DarkBackground)
-            .navigationBarsPadding()
-    ) {
-        SubScreenTopBar(title = "درباره همراه تک1 و حریم خصوصی", onBack = onBack)
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            item {
-                Surface(shape = RoundedCornerShape(16.dp), color = DarkSurface, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Shield, contentDescription = null, tint = SuccessGreen)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text("۱۰۰٪ محلی و بدون سرور", style = MaterialTheme.typography.titleMedium, color = TextPrimary, fontWeight = FontWeight.Bold)
-                        }
-                        Text(
-                            text = "همراه تک1 تمامی هدف‌ها، عادت‌ها، فعالیت‌ها، روتین‌ها و تاریخچه گفتگوهای دستیار را فقط در پایگاه‌داده داخلی گوشی شما (Room و DataStore) ذخیره می‌کند.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
-                        )
-                        Text(
-                            text = "هیچ حساب کاربری ابری، سرور خارجی یا پشتیبان‌گیری خودکار روی اینترنت وجود ندارد؛ بنابراین پاک کردن داده‌های برنامه یا حذف نصب برنامه، اطلاعات محلی را پاک خواهد کرد.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = accent.primary
-                        )
-                    }
-                }
-            }
-
-            item {
-                Surface(shape = RoundedCornerShape(16.dp), color = DarkSurface, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("هوش مصنوعی کاملاً آفلاین LiteRT-LM", style = MaterialTheme.typography.titleMedium, color = TextPrimary, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = "دستیار هوشمند همراه تک1 از موتور رسمی Google LiteRT-LM و مدل Gemma 4 E2B-it (حدود ۲.۵۹ گیگابایت) روی خود گوشی استفاده می‌کند. مدل فقط یک‌بار از مخزن رسمی دانلود شده و پس از آن تمام مکالمات، ابزارهای ثبت کار و یادآورهای AlarmManager بدون اینترنت اجرا می‌شوند.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
-                        )
-                    }
-                }
-            }
-
-            item {
-                Button(
-                    onClick = onReopenOnboarding,
-                    colors = ButtonDefaults.buttonColors(containerColor = accent.primary, contentColor = Color.White),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().height(50.dp)
-                ) {
-                    Text("مشاهده مجدد راهنمای شروع", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
 }
 
 @Composable

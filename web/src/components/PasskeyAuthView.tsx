@@ -294,31 +294,9 @@ export default function PasskeyAuthView({
             ) : !hasBootstrapSecret ? (
               <form onSubmit={handleInitialEnrollment} className="space-y-4">
                 <div className="rounded-2xl border border-tak1-blue/30 bg-tak1-blue/10 p-3.5 text-xs leading-6 text-blue-200">
-                  بدون نیاز به ایمیل یا رمز عبور: با یک کلیک، این دستگاه را با
-                  اثر انگشت، Face ID یا قفل صفحه به‌عنوان کلید عبور اصلی مدیر
-                  ثبت کنید و مستقیم وارد داشبورد شوید (پس از ثبت، راه‌اندازی اولیه
-                  به‌طور خودکار قفل می‌شود).
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="device-label"
-                    className="mb-1.5 block text-xs font-medium text-slate-300"
-                  >
-                    نام دستگاه کلید عبور (اختیاری)
-                  </label>
-                  <div className="relative">
-                    <Smartphone className="pointer-events-none absolute right-3.5 top-3.5 h-4 w-4 text-slate-400" />
-                    <input
-                      id="device-label"
-                      type="text"
-                      maxLength={80}
-                      value={deviceLabel}
-                      onChange={(e) => setDeviceLabel(e.target.value)}
-                      placeholder="مثلاً گوشی یا لپ‌تاپ مدیر"
-                      className="w-full rounded-xl border border-tak1-border bg-tak1-card py-2.5 pl-4 pr-10 text-sm text-white placeholder-slate-500 outline-none transition focus:border-tak1-blue focus:ring-2 focus:ring-tak1-blue/30"
-                    />
-                  </div>
+                  بدون نیاز به ایمیل، رمز عبور یا کد: فقط با یک کلیک مرورگر/دستگاه
+                  خود را تایید کنید تا مستقیم وارد داشبورد شوید و نشست شما پایدار
+                  بماند (ثبت اولیه پس از اولین کلیک قفل می‌شود).
                 </div>
 
                 <button
@@ -329,8 +307,8 @@ export default function PasskeyAuthView({
                   <Fingerprint className="h-5 w-5" />
                   <span>
                     {busy
-                      ? "در حال ثبت کلید عبور..."
-                      : "ورود مستقیم و ثبت Passkey روی این دستگاه"}
+                      ? "در حال ورود مستقیم..."
+                      : "ورود مستقیم با یک کلیک (Passkey)"}
                   </span>
                 </button>
               </form>

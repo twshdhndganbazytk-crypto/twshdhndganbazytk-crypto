@@ -284,8 +284,8 @@ export async function beginPasskeyRegistration(params: {
     attestationType: "none",
     excludeCredentials,
     authenticatorSelection: {
-      residentKey: "required",
-      userVerification: "required",
+      residentKey: "preferred",
+      userVerification: "preferred",
     },
     timeout: 60_000,
   });
@@ -362,7 +362,7 @@ export async function completePasskeyRegistration(params: {
       expectedOrigin: params.rp.expectedOrigin,
       expectedRPID: params.rp.rpID,
       requireUserPresence: true,
-      requireUserVerification: true,
+      requireUserVerification: false,
     });
   } catch {
     return {
@@ -500,7 +500,7 @@ export async function beginPasskeyAuthentication(params: {
 
   const options = await generateAuthenticationOptions({
     rpID: params.rp.rpID,
-    userVerification: "required",
+    userVerification: "preferred",
     allowCredentials: passkeys.map((p) => ({
       id: String(p.credential_id),
       transports: normalizeTransports(p.transports),
@@ -631,7 +631,7 @@ export async function completePasskeyAuthentication(params: {
       expectedChallenge: String(challengeRow.challenge),
       expectedOrigin: params.rp.expectedOrigin,
       expectedRPID: params.rp.rpID,
-      requireUserVerification: true,
+      requireUserVerification: false,
       credential: {
         id: String(passkeyRow.credential_id),
         publicKey: new Uint8Array(

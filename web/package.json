@@ -10,6 +10,8 @@
     "test": "node --experimental-strip-types --test src/lib/__tests__/*.test.ts ../supabase/functions/__tests__/*.test.ts"
   },
   "dependencies": {
+    "@simplewebauthn/browser": "^14.0.0",
+    "@simplewebauthn/server": "^14.1.0",
     "@supabase/ssr": "^0.5.2",
     "@supabase/supabase-js": "^2.49.1",
     "lucide-react": "^0.475.0",

@@ -1,48 +1,39 @@
-import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { getPublicSupabaseConfig } from "@/lib/supabase/config";
+import {
+  ADMIN_SESSION_COOKIE_NAME,
+  verifyAdminSessionCookieValue,
+} from "@/lib/admin/session-token";
+import { getServerSupabaseConfig } from "@/lib/admin/supabase-admin";
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const { url, publishableKey, isConfigured } = getPublicSupabaseConfig();
+  const cfg = getServerSupabaseConfig();
 
-  if (!isConfigured) {
+  if (!cfg.isServiceConfigured) {
     return NextResponse.next();
   }
 
-  let response = NextResponse.next({ request });
+  const isLoginPage = pathname === "/admin/login";
+  const isProtectedAdminPage = pathname.startsWith("/admin") && !isLoginPage;
 
-  const supabase = createServerClient(url, publishableKey, {
-    cookies: {
-      getAll() {
-        return request.cookies.getAll();
-      },
-      setAll(
-        cookiesToSet: { name: string; value: string; options: CookieOptions }[]
-      ) {
-        cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
-        response = NextResponse.next({ request });
-        cookiesToSet.forEach(({ name, value, options }) =>
-          response.cookies.set(name, value, options)
-        );
-      },
-    },
-  });
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  const isProtectedAdminRoute =
-    pathname.startsWith("/admin") && pathname !== "/admin/login";
-
-  if (isProtectedAdminRoute && !user) {
-    const loginUrl = request.nextUrl.clone();
-    loginUrl.pathname = "/admin/login";
-    return NextResponse.redirect(loginUrl);
+  if (!isProtectedAdminPage) {
+    return NextResponse.next();
   }
 
-  return response;
+  const cookieValue = request.cookies.get(ADMIN_SESSION_COOKIE_NAME)?.value;
+  const claims = await verifyAdminSessionCookieValue(cookieValue);
+
+  if (!claims) {
+    const loginUrl = request.nextUrl.clone();
+    loginUrl.pathname = "/admin/login";
+    const response = NextResponse.redirect(loginUrl);
+    if (cookieValue) {
+      response.cookies.delete(ADMIN_SESSION_COOKIE_NAME);
+    }
+    return response;
+  }
+
+  return NextResponse.next();
 }
 
 export const config = {

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { startRegistration, WebAuthnError } from "@simplewebauthn/browser";
 import {
   AlertCircle,
   Check,
@@ -9,21 +10,25 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Fingerprint,
   Inbox,
+  KeyRound,
   Lock,
   LogOut,
   MessageSquare,
   Phone,
+  Plus,
   RefreshCw,
   Search,
   Send,
   Shield,
+  Trash2,
   Unlock,
   User,
   Wifi,
   WifiOff,
+  X,
 } from "lucide-react";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
   computeSupportStats,
   filterSortPaginateConversations,
@@ -40,11 +45,19 @@ import {
 } from "@/lib/types";
 
 interface SupportAdminDashboardProps {
-  adminEmail: string;
   adminDisplayName: string;
   adminRole: string;
   initialConversations: SupportConversation[];
   initialTotalCustomerMessages: number;
+}
+
+interface EnrolledPasskeyItem {
+  id: string;
+  label: string;
+  device_type: string;
+  backed_up: boolean;
+  created_at: string;
+  last_used_at: string | null;
 }
 
 type RealtimeConnectionState = "connecting" | "connected" | "disconnected";
@@ -52,14 +65,12 @@ type RealtimeConnectionState = "connecting" | "connected" | "disconnected";
 const PAGE_SIZE = 15;
 
 export default function SupportAdminDashboard({
-  adminEmail,
   adminDisplayName,
   adminRole,
   initialConversations,
   initialTotalCustomerMessages,
 }: SupportAdminDashboardProps) {
   const router = useRouter();
-  const supabase = useMemo(() => createSupabaseBrowserClient(), []);
 
   const [conversations, setConversations] =
     useState<SupportConversation[]>(initialConversations);
@@ -86,8 +97,22 @@ export default function SupportAdminDashboard({
     useState<RealtimeConnectionState>("connecting");
   const [mobileShowChat, setMobileShowChat] = useState(false);
 
+  // Passkey device management modal state
+  const [passkeyModalOpen, setPasskeyModalOpen] = useState(false);
+  const [enrolledPasskeys, setEnrolledPasskeys] = useState<
+    EnrolledPasskeyItem[]
+  >([]);
+  const [loadingPasskeys, setLoadingPasskeys] = useState(false);
+  const [newDeviceLabel, setNewDeviceLabel] = useState("دستگاه پشتیبان مدیر");
+  const [addingPasskey, setAddingPasskey] = useState(false);
+  const [passkeyModalMsg, setPasskeyModalMsg] = useState<string | null>(null);
+  const [passkeyModalErr, setPasskeyModalErr] = useState<string | null>(null);
+
   const selectedIdRef = useRef<string | null>(selectedId);
   selectedIdRef.current = selectedId;
+
+  const conversationsRef = useRef<SupportConversation[]>(conversations);
+  conversationsRef.current = conversations;
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -112,99 +137,103 @@ export default function SupportAdminDashboard({
     [conversations, searchQuery, statusFilter, currentPage]
   );
 
-  const callAdminEdgeFunction = useCallback(
-    async (payload: Record<string, unknown>) => {
-      if (!supabase) throw new Error("پیکربندی Supabase در دسترس نیست.");
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session?.access_token) {
+  const handleAuthRedirectIfUnauthorized = useCallback(
+    (status: number) => {
+      if (status === 401 || status === 403) {
         router.replace("/admin/login");
-        throw new Error("نشست مدیر منقضی شده است.");
+        router.refresh();
+        return true;
       }
-
-      const { data, error } = await supabase.functions.invoke("admin-support", {
-        body: payload,
-        headers: {
-          Authorization: `Bearer ${session.access_token}`,
-        },
-      });
-      if (error) {
-        let serverMessage = error.message || "خطا در اجرای عملیات پشتیبانی";
-        const ctx = (error as { context?: unknown }).context;
-        if (ctx && typeof (ctx as Response).json === "function") {
-          try {
-            const errBody = (await (ctx as Response).clone().json()) as {
-              error?: unknown;
-            };
-            if (typeof errBody?.error === "string" && errBody.error.trim()) {
-              serverMessage = errBody.error.trim();
-            }
-          } catch {
-            // Fall back to default error message
-          }
-        }
-        throw new Error(serverMessage);
-      }
-      return data as Record<string, unknown>;
+      return false;
     },
-    [supabase, router]
+    [router]
+  );
+
+  const callAdminAction = useCallback(
+    async (payload: Record<string, unknown>) => {
+      const res = await fetch("/api/admin/support/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = (await res.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+
+      if (!res.ok) {
+        if (handleAuthRedirectIfUnauthorized(res.status)) {
+          throw new Error("نشست مدیر منقضی شده است.");
+        }
+        const errText =
+          typeof json.error === "string" && json.error.trim()
+            ? json.error.trim()
+            : "خطا در اجرای عملیات پشتیبانی";
+        throw new Error(errText);
+      }
+      return json;
+    },
+    [handleAuthRedirectIfUnauthorized]
   );
 
   const refreshInbox = useCallback(async () => {
-    if (!supabase) return;
     setErrorBanner(null);
-    const [{ data: convData, error: convErr }, { count: msgCount }] =
-      await Promise.all([
-        supabase
-          .from("support_conversations")
-          .select(
-            "id, customer_id, customer_name, customer_phone, initial_problem, status, assigned_admin_id, last_message_preview, unread_customer_count, created_at, updated_at, last_message_at, closed_at"
-          )
-          .order("last_message_at", { ascending: false })
-          .limit(300),
-        supabase
-          .from("support_messages")
-          .select("id", { count: "exact", head: true })
-          .eq("sender_type", "customer"),
-      ]);
-
-    if (convErr) {
-      setErrorBanner("خطا در بارگذاری لیست گفتگوها از پایگاه‌داده.");
-      return;
+    try {
+      const res = await fetch("/api/admin/support/inbox", {
+        cache: "no-store",
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        conversations?: SupportConversation[];
+        totalCustomerMessages?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        if (handleAuthRedirectIfUnauthorized(res.status)) return;
+        setErrorBanner(
+          json.error || "خطا در بارگذاری لیست گفتگوها از پایگاه‌داده."
+        );
+        return;
+      }
+      if (Array.isArray(json.conversations)) {
+        setConversations(json.conversations);
+      }
+      if (typeof json.totalCustomerMessages === "number") {
+        setTotalCustomerMessages(json.totalCustomerMessages);
+      }
+    } catch {
+      setErrorBanner("خطا در برقراری ارتباط با سرور برای بارگذاری گفتگوها.");
     }
-    if (convData) {
-      setConversations(convData as SupportConversation[]);
-    }
-    if (typeof msgCount === "number") {
-      setTotalCustomerMessages(msgCount);
-    }
-  }, [supabase]);
+  }, [handleAuthRedirectIfUnauthorized]);
 
   const loadConversationMessages = useCallback(
     async (conversationId: string) => {
-      if (!supabase) return;
       setLoadingMessages(true);
       setErrorBanner(null);
       try {
-        const { data, error } = await supabase
-          .from("support_messages")
-          .select(
-            "id, conversation_id, sender_type, sender_id, client_message_id, message_text, created_at, delivered_at, read_at"
-          )
-          .eq("conversation_id", conversationId)
-          .order("created_at", { ascending: true });
-
-        if (error) {
-          setErrorBanner("بارگذاری تاریخچه پیام‌ها با خطا مواجه شد.");
+        const res = await fetch(
+          `/api/admin/support/messages?conversationId=${encodeURIComponent(
+            conversationId
+          )}`,
+          { cache: "no-store" }
+        );
+        const json = (await res.json().catch(() => ({}))) as {
+          messages?: SupportMessage[];
+          error?: string;
+        };
+        if (!res.ok) {
+          if (handleAuthRedirectIfUnauthorized(res.status)) return;
+          setErrorBanner(
+            json.error || "بارگذاری تاریخچه پیام‌ها با خطا مواجه شد."
+          );
           return;
         }
-        setMessages((data ?? []) as SupportMessage[]);
+        setMessages(json.messages ?? []);
 
-        // Mark customer unread messages as read when admin opens the chat
-        const conv = conversations.find((c) => c.id === conversationId);
+        const conv = conversationsRef.current.find(
+          (c) => c.id === conversationId
+        );
         if (conv && conv.unread_customer_count > 0) {
-          await callAdminEdgeFunction({
+          await callAdminAction({
             action: "mark_read",
             conversationId,
           }).catch(() => {});
@@ -218,7 +247,7 @@ export default function SupportAdminDashboard({
         setLoadingMessages(false);
       }
     },
-    [supabase, conversations, callAdminEdgeFunction]
+    [callAdminAction, handleAuthRedirectIfUnauthorized]
   );
 
   useEffect(() => {
@@ -233,85 +262,96 @@ export default function SupportAdminDashboard({
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, selectedId]);
 
-  // Supabase Realtime Subscription for live inbox & chat sync
+  // Server-Authenticated SSE Realtime Stream (no tokens exposed to browser JS)
   useEffect(() => {
-    if (!supabase) return;
     setRealtimeState("connecting");
+    const eventSource = new EventSource("/api/admin/support/stream");
+    let wasDisconnected = false;
 
-    const channel = supabase
-      .channel("tak1_admin_support_live")
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "support_conversations",
-        },
-        (payload) => {
-          if (
-            payload.eventType === "INSERT" ||
-            payload.eventType === "UPDATE"
-          ) {
-            const incoming = payload.new as SupportConversation;
-            setConversations((prev) => upsertConversationOrdered(prev, incoming));
+    eventSource.addEventListener("status", (evt) => {
+      try {
+        const payload = JSON.parse((evt as MessageEvent).data) as {
+          state?: RealtimeConnectionState;
+        };
+        const nextState = payload.state ?? "connecting";
+        setRealtimeState(nextState);
+        if (nextState === "connected" && wasDisconnected) {
+          wasDisconnected = false;
+          void refreshInbox();
+          if (selectedIdRef.current) {
+            void loadConversationMessages(selectedIdRef.current);
           }
         }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "support_messages",
-        },
-        (payload) => {
-          const incoming = payload.new as SupportMessage;
-          if (incoming.sender_type === "customer") {
-            setTotalCustomerMessages((c) => c + 1);
-          }
-          if (selectedIdRef.current === incoming.conversation_id) {
-            setMessages((prev) => mergeMessageOrdered(prev, incoming));
-            if (incoming.sender_type === "customer") {
-              void callAdminEdgeFunction({
-                action: "mark_read",
-                conversationId: incoming.conversation_id,
-              }).catch(() => {});
-            }
-          }
+        if (nextState === "disconnected") {
+          wasDisconnected = true;
         }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "support_messages",
-        },
-        (payload) => {
-          const updated = payload.new as SupportMessage;
-          if (selectedIdRef.current === updated.conversation_id) {
-            setMessages((prev) => mergeMessageOrdered(prev, updated));
-          }
+      } catch {
+        // Ignore malformed status event
+      }
+    });
+
+    eventSource.addEventListener("conversation", (evt) => {
+      try {
+        const payload = JSON.parse((evt as MessageEvent).data) as {
+          record?: SupportConversation;
+        };
+        if (payload.record) {
+          setConversations((prev) =>
+            upsertConversationOrdered(prev, payload.record!)
+          );
         }
-      )
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          setRealtimeState("connected");
-        } else if (
-          status === "CHANNEL_ERROR" ||
-          status === "TIMED_OUT" ||
-          status === "CLOSED"
+      } catch {
+        // Ignore malformed conversation event
+      }
+    });
+
+    eventSource.addEventListener("message", (evt) => {
+      try {
+        const payload = JSON.parse((evt as MessageEvent).data) as {
+          eventType?: string;
+          record?: SupportMessage;
+        };
+        const incoming = payload.record;
+        if (!incoming) return;
+
+        if (
+          payload.eventType === "INSERT" &&
+          incoming.sender_type === "customer"
         ) {
-          setRealtimeState("disconnected");
-        } else {
-          setRealtimeState("connecting");
+          setTotalCustomerMessages((c) => c + 1);
         }
-      });
+        if (selectedIdRef.current === incoming.conversation_id) {
+          setMessages((prev) => mergeMessageOrdered(prev, incoming));
+          if (
+            payload.eventType === "INSERT" &&
+            incoming.sender_type === "customer"
+          ) {
+            void callAdminAction({
+              action: "mark_read",
+              conversationId: incoming.conversation_id,
+            }).catch(() => {});
+          }
+        }
+      } catch {
+        // Ignore malformed message event
+      }
+    });
+
+    eventSource.addEventListener("auth_revoked", () => {
+      eventSource.close();
+      router.replace("/admin/login");
+      router.refresh();
+    });
+
+    eventSource.onerror = () => {
+      wasDisconnected = true;
+      setRealtimeState("disconnected");
+    };
 
     return () => {
-      void supabase.removeChannel(channel);
+      eventSource.close();
     };
-  }, [supabase, callAdminEdgeFunction]);
+  }, [callAdminAction, loadConversationMessages, refreshInbox, router]);
 
   async function handleSendReply() {
     if (!selectedId || !replyText.trim() || sendingReply) return;
@@ -331,7 +371,7 @@ export default function SupportAdminDashboard({
     setErrorBanner(null);
     const clientMessageId = crypto.randomUUID();
     try {
-      const res = await callAdminEdgeFunction({
+      const res = await callAdminAction({
         action: "reply",
         conversationId: selectedId,
         messageText: textToSend,
@@ -358,7 +398,7 @@ export default function SupportAdminDashboard({
     setUpdatingStatus(true);
     setErrorBanner(null);
     try {
-      const res = await callAdminEdgeFunction({
+      const res = await callAdminAction({
         action: "update_status",
         conversationId: selectedId,
         status: nextStatus,
@@ -378,11 +418,104 @@ export default function SupportAdminDashboard({
   }
 
   async function handleSignOut() {
-    if (supabase) {
-      await supabase.auth.signOut();
-    }
+    await fetch("/api/admin/session/logout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+    }).catch(() => {});
     router.replace("/admin/login");
     router.refresh();
+  }
+
+  const loadEnrolledPasskeys = useCallback(async () => {
+    setLoadingPasskeys(true);
+    setPasskeyModalErr(null);
+    try {
+      const res = await fetch("/api/admin/passkey", { cache: "no-store" });
+      const json = (await res.json().catch(() => ({}))) as {
+        passkeys?: EnrolledPasskeyItem[];
+        error?: string;
+      };
+      if (!res.ok) {
+        if (handleAuthRedirectIfUnauthorized(res.status)) return;
+        setPasskeyModalErr(json.error || "خطا در دریافت لیست کلیدهای عبور.");
+        return;
+      }
+      setEnrolledPasskeys(json.passkeys ?? []);
+    } finally {
+      setLoadingPasskeys(false);
+    }
+  }, [handleAuthRedirectIfUnauthorized]);
+
+  async function handleAddPasskey() {
+    setPasskeyModalErr(null);
+    setPasskeyModalMsg(null);
+    setAddingPasskey(true);
+    try {
+      const optRes = await fetch("/api/admin/passkey/register/options", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceLabel: newDeviceLabel.trim() }),
+      });
+      const optData = (await optRes.json()) as {
+        challengeId?: string;
+        options?: Parameters<typeof startRegistration>[0]["optionsJSON"];
+        error?: string;
+      };
+      if (!optRes.ok || !optData.challengeId || !optData.options) {
+        throw new Error(optData.error || "خطا در دریافت چالش ثبت کلید عبور.");
+      }
+
+      const attestationResponse = await startRegistration({
+        optionsJSON: optData.options,
+      });
+
+      const verifyRes = await fetch("/api/admin/passkey/register/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          challengeId: optData.challengeId,
+          attestationResponse,
+          deviceLabel: newDeviceLabel.trim(),
+        }),
+      });
+      const verifyData = (await verifyRes.json()) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!verifyRes.ok || !verifyData.ok) {
+        throw new Error(verifyData.error || "ثبت کلید عبور جدید ناموفق بود.");
+      }
+
+      setPasskeyModalMsg("کلید عبور جدید با موفقیت اضافه شد.");
+      await loadEnrolledPasskeys();
+    } catch (err) {
+      if (err instanceof WebAuthnError && err.name === "NotAllowedError") {
+        setPasskeyModalErr("درخواست ثبت کلید عبور توسط کاربر لغو شد.");
+      } else {
+        setPasskeyModalErr(
+          err instanceof Error ? err.message : "خطا در افزودن کلید عبور."
+        );
+      }
+    } finally {
+      setAddingPasskey(false);
+    }
+  }
+
+  async function handleDeletePasskey(passkeyId: string) {
+    setPasskeyModalErr(null);
+    setPasskeyModalMsg(null);
+    const res = await fetch("/api/admin/passkey", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passkeyId }),
+    });
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      setPasskeyModalErr(json.error || "خطا در حذف کلید عبور.");
+      return;
+    }
+    setPasskeyModalMsg("کلید عبور انتخاب‌شده حذف شد.");
+    await loadEnrolledPasskeys();
   }
 
   return (
@@ -435,10 +568,21 @@ export default function SupportAdminDashboard({
               <span className="rounded bg-tak1-elevated px-1.5 py-0.5 text-[10px] text-tak1-blue">
                 {adminRole}
               </span>
-              <span className="hidden text-slate-500 lg:inline">
-                ({adminEmail})
-              </span>
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPasskeyModalOpen(true);
+                setPasskeyModalMsg(null);
+                setPasskeyModalErr(null);
+                void loadEnrolledPasskeys();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-tak1-blue/40 bg-tak1-blue/10 px-3 py-2 text-xs font-medium text-blue-200 transition hover:bg-tak1-blue/20"
+            >
+              <Fingerprint className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">کلیدهای عبور</span>
+            </button>
 
             <button
               type="button"
@@ -508,7 +652,7 @@ export default function SupportAdminDashboard({
               mobileShowChat ? "hidden lg:flex" : "flex"
             } flex-col overflow-hidden rounded-3xl border border-tak1-border bg-tak1-surface lg:col-span-5 xl:col-span-4`}
           >
-            <div className="border-b border-tak1-border p-4 space-y-3">
+            <div className="space-y-3 border-b border-tak1-border p-4">
               <div className="relative">
                 <Search className="pointer-events-none absolute right-3 top-3 h-4 w-4 text-slate-400" />
                 <input
@@ -573,7 +717,7 @@ export default function SupportAdminDashboard({
                       }}
                       className={`w-full p-4 text-right transition ${
                         active
-                          ? "bg-tak1-elevated/90 border-r-4 border-r-tak1-blue"
+                          ? "border-r-4 border-r-tak1-blue bg-tak1-elevated/90"
                           : "hover:bg-tak1-card/60"
                       }`}
                     >
@@ -873,6 +1017,111 @@ export default function SupportAdminDashboard({
           </section>
         </div>
       </div>
+
+      {/* Passkey Device Management Modal */}
+      {passkeyModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-3xl border border-tak1-border bg-tak1-surface p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <KeyRound className="h-5 w-5 text-tak1-gold" />
+                <h2 className="text-base font-bold text-white">
+                  مدیریت کلیدهای عبور (Passkey)
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="بستن"
+                onClick={() => setPasskeyModalOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-tak1-card hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {passkeyModalErr && (
+              <div className="mb-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                {passkeyModalErr}
+              </div>
+            )}
+            {passkeyModalMsg && (
+              <div className="mb-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+                {passkeyModalMsg}
+              </div>
+            )}
+
+            <div className="mb-4 rounded-2xl border border-tak1-border bg-tak1-card/60 p-3.5">
+              <label
+                htmlFor="backup-passkey-label"
+                className="mb-1.5 block text-xs font-medium text-slate-300"
+              >
+                افزودن کلید عبور جدید (برای گوشی یا لپ‌تاپ دیگر)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="backup-passkey-label"
+                  type="text"
+                  maxLength={80}
+                  value={newDeviceLabel}
+                  onChange={(e) => setNewDeviceLabel(e.target.value)}
+                  placeholder="نام دستگاه..."
+                  className="flex-1 rounded-xl border border-tak1-border bg-tak1-bg px-3 py-2 text-xs text-white outline-none focus:border-tak1-blue"
+                />
+                <button
+                  type="button"
+                  disabled={addingPasskey}
+                  onClick={() => void handleAddPasskey()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-tak1-blue px-3.5 py-2 text-xs font-bold text-white transition hover:brightness-110 disabled:opacity-50"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{addingPasskey ? "در حال ثبت..." : "افزودن"}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="max-h-60 space-y-2 overflow-y-auto">
+              {loadingPasskeys ? (
+                <p className="py-6 text-center text-xs text-slate-400">
+                  در حال بارگذاری کلیدهای عبور...
+                </p>
+              ) : enrolledPasskeys.length === 0 ? (
+                <p className="py-6 text-center text-xs text-slate-500">
+                  کلید عبوری یافت نشد.
+                </p>
+              ) : (
+                enrolledPasskeys.map((pk) => (
+                  <div
+                    key={pk.id}
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-tak1-border bg-tak1-card px-3.5 py-2.5"
+                  >
+                    <div>
+                      <div className="text-xs font-bold text-white">
+                        {pk.label}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-400">
+                        ثبت: {formatJalaliDateTime(pk.created_at)}
+                        {pk.last_used_at
+                          ? ` • آخرین ورود: ${formatJalaliDateTime(pk.last_used_at)}`
+                          : ""}
+                      </div>
+                    </div>
+                    {enrolledPasskeys.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeletePasskey(pk.id)}
+                        title="حذف کلید عبور"
+                        className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

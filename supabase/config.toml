@@ -1,5 +1,5 @@
 # A string used to distinguish different Supabase project directories
-project_id = "tak1-support-center"
+project_id = "tak1-support"
 
 [api]
 enabled = true

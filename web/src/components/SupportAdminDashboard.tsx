@@ -130,7 +130,21 @@ export default function SupportAdminDashboard({
         },
       });
       if (error) {
-        throw new Error(error.message || "خطا در اجرای عملیات پشتیبانی");
+        let serverMessage = error.message || "خطا در اجرای عملیات پشتیبانی";
+        const ctx = (error as { context?: unknown }).context;
+        if (ctx && typeof (ctx as Response).json === "function") {
+          try {
+            const errBody = (await (ctx as Response).clone().json()) as {
+              error?: unknown;
+            };
+            if (typeof errBody?.error === "string" && errBody.error.trim()) {
+              serverMessage = errBody.error.trim();
+            }
+          } catch {
+            // Fall back to default error message
+          }
+        }
+        throw new Error(serverMessage);
       }
       return data as Record<string, unknown>;
     },
@@ -301,6 +315,12 @@ export default function SupportAdminDashboard({
 
   async function handleSendReply() {
     if (!selectedId || !replyText.trim() || sendingReply) return;
+    if (selectedConversation?.status === "closed") {
+      setErrorBanner(
+        "این گفتگو بسته شده است. برای ارسال پاسخ جدید ابتدا گفتگو را بازگشایی کنید."
+      );
+      return;
+    }
     const textToSend = replyText.trim();
     if (textToSend.length > 1000) {
       setErrorBanner("طول پیام نباید بیشتر از ۱۰۰۰ کاراکتر باشد.");
@@ -805,26 +825,41 @@ export default function SupportAdminDashboard({
                 <div className="border-t border-tak1-border bg-tak1-card/70 p-3 md:p-4">
                   {selectedConversation.status === "closed" && (
                     <div className="mb-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-                      این گفتگو در وضعیت «بسته‌شده» است. برای ارسال پاسخ جدید، ابتدا گفتگو را بازگشایی کنید یا با ارسال پاسخ، وضعیت را تغییر دهید.
+                      این گفتگو در وضعیت «بسته‌شده» است و امکان ارسال پیام جدید وجود ندارد. برای ارسال پاسخ، ابتدا گفتگو را بازگشایی کنید.
                     </div>
                   )}
                   <div className="flex items-end gap-2">
                     <textarea
                       rows={2}
+                      disabled={
+                        sendingReply || selectedConversation.status === "closed"
+                      }
                       value={replyText}
                       onChange={(e) => setReplyText(e.target.value.slice(0, 1000))}
                       onKeyDown={(e) => {
-                        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                        if (
+                          selectedConversation.status !== "closed" &&
+                          (e.ctrlKey || e.metaKey) &&
+                          e.key === "Enter"
+                        ) {
                           e.preventDefault();
                           void handleSendReply();
                         }
                       }}
-                      placeholder="پاسخ خود را بنویسید... (Ctrl + Enter برای ارسال سریع)"
-                      className="flex-1 resize-none rounded-2xl border border-tak1-border bg-tak1-bg px-4 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-tak1-blue"
+                      placeholder={
+                        selectedConversation.status === "closed"
+                          ? "گفتگو بسته شده است — برای پاسخ ابتدا بازگشایی کنید"
+                          : "پاسخ خود را بنویسید... (Ctrl + Enter برای ارسال سریع)"
+                      }
+                      className="flex-1 resize-none rounded-2xl border border-tak1-border bg-tak1-bg px-4 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-tak1-blue disabled:cursor-not-allowed disabled:opacity-60"
                     />
                     <button
                       type="button"
-                      disabled={sendingReply || !replyText.trim()}
+                      disabled={
+                        sendingReply ||
+                        !replyText.trim() ||
+                        selectedConversation.status === "closed"
+                      }
                       onClick={() => void handleSendReply()}
                       className="inline-flex h-11 items-center gap-2 rounded-2xl bg-gradient-to-l from-tak1-blue to-tak1-purple px-5 text-sm font-bold text-white shadow-md shadow-tak1-blue/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
                     >

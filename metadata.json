@@ -1,0 +1,6 @@
+{
+  "name": "همراه تک1",
+  "description": "دستیار هوشمند برنامه‌ریزی، مدیریت هدف‌ها، عادت‌ها و فعالیت‌های روزانه کاملاً آفلاین با تقویم جلالی",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

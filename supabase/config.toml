@@ -1,0 +1,31 @@
+# A string used to distinguish different Supabase project directories
+project_id = "tak1-support-center"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[realtime]
+enabled = true
+
+[auth]
+enabled = true
+enable_signup = false
+site_url = "http://localhost:3000"
+additional_redirect_urls = ["https://localhost:3000"]
+
+[functions.support-session]
+verify_jwt = false
+
+[functions.support-messages]
+verify_jwt = false
+
+[functions.admin-support]
+verify_jwt = false

@@ -1,0 +1,430 @@
+package com.example.domain.assistant
+
+import com.example.data.local.entity.ActivityTaskEntity
+import com.example.data.local.entity.IdempotencyRecordEntity
+import com.example.data.local.entity.ReminderEntity
+import com.example.data.repository.PlannerRepository
+import com.example.domain.PriorityLevel
+import com.example.notifications.ReminderScheduler
+import com.example.utilities.JalaliCalendar
+import com.example.utilities.PersianTextUtils
+import org.json.JSONObject
+
+class TaskManagementEngine(
+    private val repository: PlannerRepository,
+    private val reminderScheduler: ReminderScheduler? = null
+) {
+
+    suspend fun createTask(
+        params: JSONObject?,
+        userMessage: String,
+        idempotencyKey: String? = null
+    ): ToolExecutionResult {
+        if (!idempotencyKey.isNullOrBlank()) {
+            repository.getIdempotencyRecord(idempotencyKey)?.let { existing ->
+                return ToolExecutionResult(
+                    executed = true,
+                    actionTag = existing.resultTag,
+                    summaryText = existing.resultMessage,
+                    createdEntityId = existing.createdEntityId
+                )
+            }
+        }
+
+        val today = JalaliCalendar.todayEpochDay()
+        val normalized = PersianTextUtils.toEnglishDigits(userMessage)
+        val rawTitle = params?.optString("title", "")?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: extractTaskTitleFallback(userMessage)
+
+        if (rawTitle.isBlank() || rawTitle.length < 2) {
+            return ToolExecutionResult(
+                executed = false,
+                actionTag = null,
+                summaryText = "عنوان فعالیت مشخص نیست. لطفاً بگو دقیقاً چه کاری را در برنامه قرار دهم و برای چه روزی و ساعتی باشد؟"
+            )
+        }
+
+        val daysFromNow = params?.takeIf { it.has("daysFromNow") && !it.isNull("daysFromNow") }
+            ?.optLong("daysFromNow", -1L)
+            ?.takeIf { it >= 0L }
+            ?: inferDayOffset(normalized)
+
+        val targetDay = today + daysFromNow
+        val timeMinutes = parseTimeToMinutes(params?.optString("time", "")?.takeIf { it.isNotBlank() })
+            ?: inferTimeMinutes(normalized)
+
+        // Duplicate Task Prevention Guard (Section 14)
+        val existingDayTasks = repository.getActivitiesForDayOnce(targetDay)
+        val duplicate = existingDayTasks.firstOrNull {
+            !it.isCompleted &&
+                it.title.equals(rawTitle, ignoreCase = true) &&
+                (timeMinutes == null || it.startTimeMinutes == timeMinutes)
+        }
+        if (duplicate != null) {
+            val dayStr = JalaliCalendar.epochDayToJalali(targetDay).formatShort(true)
+            return ToolExecutionResult(
+                executed = true,
+                actionTag = "TASK_DUPLICATE_PREVENTED",
+                summaryText = "وظیفه **«${duplicate.title}»** قبلاً برای تاریخ $dayStr ثبت شده بود، بنابراین نسخه تکراری ساخته نشد (شناسه ${PersianTextUtils.formatInt(duplicate.id.toInt())}).",
+                createdEntityId = duplicate.id
+            )
+        }
+
+        val duration = params?.optInt("durationMinutes", 30)?.coerceIn(10, 480)
+            ?: estimateDuration(rawTitle)
+        val priority = params?.optInt("priority", -1)?.takeIf { it in 1..3 }
+            ?: inferPriority(normalized)
+        val description = params?.optString("description", "")?.trim().orEmpty()
+        val goalId = params?.takeIf { it.has("goalId") && !it.isNull("goalId") }
+            ?.optLong("goalId")?.takeIf { it > 0L }
+        val wantsReminder = params?.optBoolean("reminder", false) == true ||
+            normalized.contains("یادآور") || normalized.contains("آلارم") ||
+            normalized.contains("خبرم کن") || normalized.lowercase().contains("remind")
+
+        val remHour = timeMinutes?.div(60) ?: 9
+        val remMin = timeMinutes?.rem(60) ?: 0
+
+        val id = repository.saveActivity(
+            ActivityTaskEntity(
+                title = rawTitle,
+                description = description,
+                goalId = goalId,
+                dateEpochDay = targetDay,
+                startTimeMinutes = timeMinutes,
+                durationMinutes = duration,
+                priority = priority,
+                reminderEnabled = wantsReminder,
+                reminderHour = remHour,
+                reminderMinute = remMin
+            )
+        )
+
+        // Step 7: Verify persisted row in Room before confirming
+        val verified = repository.getActivityById(id)
+            ?: return ToolExecutionResult(
+                executed = false,
+                actionTag = null,
+                summaryText = "ذخیره فعالیت در پایگاه‌داده تأیید نشد. لطفاً دوباره امتحان کن."
+            )
+
+        if (wantsReminder) {
+            repository.replaceReminderForTarget(
+                ReminderEntity(
+                    targetType = "ACTIVITY",
+                    targetId = verified.id,
+                    title = "یادآور فعالیت: ${verified.title}",
+                    message = "زمان انجام «${verified.title}» فرا رسید.",
+                    hour = remHour,
+                    minute = remMin,
+                    epochDay = targetDay,
+                    isRepeatingDaily = false,
+                    isEnabled = true
+                )
+            )
+            reminderScheduler?.scheduleOneTimeReminder(
+                uniqueTag = "activity_${verified.id}",
+                notificationId = (10_000 + verified.id).toInt(),
+                title = "یادآور فعالیت: ${verified.title}",
+                message = "زمان انجام «${verified.title}» فرا رسید.",
+                epochDay = targetDay,
+                hour = remHour,
+                minute = remMin
+            )
+        }
+
+        val dayLabel = when (daysFromNow) {
+            0L -> "امروز"
+            1L -> "فردا"
+            2L -> "پس‌فردا"
+            else -> JalaliCalendar.epochDayToJalali(targetDay).formatShort(true)
+        }
+        val timeLabel = timeMinutes?.let { " در ساعت ${PersianTextUtils.formatTimeFromMinutes(it)}" } ?: ""
+        val reminderNote = if (wantsReminder) " همراه با یادآور" else ""
+        val summary = "وظیفه **«${verified.title}»** برای $dayLabel$timeLabel$reminderNote در پایگاه‌داده ثبت و تأیید شد (شناسه ${PersianTextUtils.formatInt(verified.id.toInt())})."
+
+        if (!idempotencyKey.isNullOrBlank()) {
+            repository.saveIdempotencyRecord(
+                IdempotencyRecordEntity(
+                    idempotencyKey = idempotencyKey,
+                    operationType = "CREATE_TASK",
+                    resultTag = "TASK_CREATED",
+                    resultMessage = summary,
+                    createdEntityId = verified.id
+                )
+            )
+        }
+
+        return ToolExecutionResult(
+            executed = true,
+            actionTag = "TASK_CREATED",
+            summaryText = summary,
+            createdEntityId = verified.id
+        )
+    }
+
+    suspend fun editTask(params: JSONObject?, userMessage: String): ToolExecutionResult {
+        val task = findTargetTask(params, userMessage, includeCompleted = true)
+            ?: return ToolExecutionResult(
+                executed = false,
+                actionTag = null,
+                summaryText = "کار مورد نظر در برنامه پیدا نشد. لطفاً نام دقیق‌تر کار را بگو تا ویرایشش کنم."
+            )
+
+        val newTitle = params?.optString("newTitle", "")?.trim()?.takeIf { it.isNotBlank() } ?: task.title
+        val newTime = parseTimeToMinutes(params?.optString("time", "")?.takeIf { it.isNotBlank() })
+            ?: inferTimeMinutes(PersianTextUtils.toEnglishDigits(userMessage))
+            ?: task.startTimeMinutes
+        val newDay = params?.takeIf { it.has("daysFromNow") && !it.isNull("daysFromNow") }
+            ?.optLong("daysFromNow", -1L)
+            ?.takeIf { it >= 0L }
+            ?.let { JalaliCalendar.todayEpochDay() + it }
+            ?: task.dateEpochDay
+        val newPriority = params?.optInt("priority", -1)?.takeIf { it in 1..3 } ?: task.priority
+        val newDesc = params?.optString("description", "")?.trim()?.takeIf { it.isNotBlank() } ?: task.description
+
+        repository.updateActivity(
+            task.copy(
+                title = newTitle,
+                description = newDesc,
+                dateEpochDay = newDay,
+                startTimeMinutes = newTime,
+                priority = newPriority
+            )
+        )
+        val verified = repository.getActivityById(task.id)
+            ?: return ToolExecutionResult(false, null, "به‌روزرسانی وظیفه در پایگاه‌داده تأیید نشد.")
+
+        val dateLabel = JalaliCalendar.epochDayToJalali(verified.dateEpochDay).formatShort(true)
+        val timeDesc = verified.startTimeMinutes?.let { " ساعت ${PersianTextUtils.formatTimeFromMinutes(it)}" } ?: ""
+        return ToolExecutionResult(
+            executed = true,
+            actionTag = "TASK_UPDATED",
+            summaryText = "وظیفه **«${verified.title}»** برای تاریخ $dateLabel$timeDesc به‌روزرسانی و تأیید شد.",
+            createdEntityId = verified.id
+        )
+    }
+
+    suspend fun completeTask(
+        params: JSONObject?,
+        userMessage: String,
+        idempotencyKey: String? = null
+    ): ToolExecutionResult {
+        if (!idempotencyKey.isNullOrBlank()) {
+            repository.getIdempotencyRecord(idempotencyKey)?.let { existing ->
+                return ToolExecutionResult(true, existing.resultTag, existing.resultMessage, createdEntityId = existing.createdEntityId)
+            }
+        }
+        val task = findTargetTask(params, userMessage, includeCompleted = false)
+            ?: return ToolExecutionResult(
+                executed = false,
+                actionTag = null,
+                summaryText = "وظیفه انجام‌نشده‌ای با این عنوان در برنامه پیدا نشد."
+            )
+
+        if (!task.isCompleted) {
+            repository.toggleActivityComplete(task)
+        }
+        val verified = repository.getActivityById(task.id)
+        if (verified?.isCompleted != true) {
+            return ToolExecutionResult(false, null, "تغییر وضعیت انجام وظیفه در پایگاه‌داده تأیید نشد.")
+        }
+
+        val summary = "وظیفه **«${verified.title}»** با موفقیت به عنوان انجام‌شده در پایگاه‌داده ثبت شد."
+        if (!idempotencyKey.isNullOrBlank()) {
+            repository.saveIdempotencyRecord(
+                IdempotencyRecordEntity(
+                    idempotencyKey = idempotencyKey,
+                    operationType = "COMPLETE_TASK",
+                    resultTag = "TASK_COMPLETED",
+                    resultMessage = summary,
+                    createdEntityId = verified.id
+                )
+            )
+        }
+        return ToolExecutionResult(
+            executed = true,
+            actionTag = "TASK_COMPLETED",
+            summaryText = summary,
+            createdEntityId = verified.id
+        )
+    }
+
+    suspend fun queryHighPriorityTasks(): ToolExecutionResult {
+        val pending = repository.getAllActivitiesOnce()
+            .filter { !it.isCompleted }
+            .sortedWith(compareByDescending<ActivityTaskEntity> { it.priority }.thenBy { it.dateEpochDay })
+        if (pending.isEmpty()) {
+            return ToolExecutionResult(
+                executed = true,
+                actionTag = "HIGH_PRIORITY_TASKS",
+                summaryText = "در حال حاضر هیچ وظیفه انجام‌نشده‌ای در برنامه ثبت نشده است."
+            )
+        }
+        val highOnly = pending.filter { it.priority == PriorityLevel.HIGH.value }
+        val shown = if (highOnly.isNotEmpty()) highOnly else pending.take(5)
+        val header = if (highOnly.isNotEmpty()) {
+            "**وظایف با اولویت بالا (${PersianTextUtils.formatInt(highOnly.size)} مورد):**\n\n"
+        } else {
+            "وظیفه با برچسب اولویت بالا ثبت نشده، اما مهم‌ترین کارهای باز شما به ترتیب:\n\n"
+        }
+        val lines = shown.take(8).mapIndexed { idx, t ->
+            val dateStr = JalaliCalendar.epochDayToJalali(t.dateEpochDay).formatShort(true)
+            val timeStr = t.startTimeMinutes?.let { " • ساعت ${PersianTextUtils.formatTimeFromMinutes(it)}" } ?: ""
+            val prio = PriorityLevel.fromValue(t.priority).persianLabel
+            "${PersianTextUtils.formatInt(idx + 1)}. **${t.title}** ($dateStr$timeStr — اولویت $prio)"
+        }.joinToString("\n")
+        return ToolExecutionResult(
+            executed = true,
+            actionTag = "HIGH_PRIORITY_TASKS",
+            summaryText = header + lines
+        )
+    }
+
+    suspend fun requestDeleteTask(params: JSONObject?, userMessage: String): ToolExecutionResult {
+        val task = findTargetTask(params, userMessage, includeCompleted = true)
+            ?: return ToolExecutionResult(
+                executed = false,
+                actionTag = null,
+                summaryText = "وظیفه‌ای با این عنوان یا شناسه برای حذف پیدا نشد."
+            )
+
+        val payload = JSONObject().apply {
+            put("taskId", task.id)
+            put("title", task.title)
+        }.toString()
+
+        val dayLabel = JalaliCalendar.epochDayToJalali(task.dateEpochDay).formatShort(true)
+        return ToolExecutionResult(
+            executed = false,
+            actionTag = null,
+            summaryText = "حذف یک کار عملیات حساس و غیرقابل بازگشت است.\nآیا مطمئنی می‌خواهی وظیفه **«${task.title}»** (تاریخ $dayLabel) حذف شود؟",
+            pendingConfirmationType = "DELETE_TASK",
+            pendingConfirmationPayload = payload
+        )
+    }
+
+    suspend fun confirmDeleteTask(payloadJson: String?): ToolExecutionResult {
+        val json = payloadJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val taskId = json?.optLong("taskId", 0L) ?: 0L
+        val task = repository.getActivityById(taskId)
+            ?: return ToolExecutionResult(
+                executed = false,
+                actionTag = null,
+                summaryText = "این وظیفه قبلاً حذف شده یا دیگر در برنامه وجود ندارد."
+            )
+
+        reminderScheduler?.cancelReminder("activity_${task.id}")
+        repository.deleteActivity(task)
+        val verifiedGone = repository.getActivityById(taskId) == null
+        if (!verifiedGone) {
+            return ToolExecutionResult(false, null, "حذف وظیفه در پایگاه‌داده تأیید نشد.")
+        }
+        return ToolExecutionResult(
+            executed = true,
+            actionTag = "TASK_DELETED",
+            summaryText = "وظیفه **«${task.title}»** با تأیید شما به‌طور کامل از برنامه حذف شد."
+        )
+    }
+
+    private suspend fun findTargetTask(
+        params: JSONObject?,
+        userMessage: String,
+        includeCompleted: Boolean
+    ): ActivityTaskEntity? {
+        val taskId = params?.optLong("taskId", 0L) ?: 0L
+        if (taskId > 0L) return repository.getActivityById(taskId)
+
+        val today = JalaliCalendar.todayEpochDay()
+        val prefersToday = userMessage.contains("امروز") || userMessage.lowercase().contains("today")
+        val all = repository.getAllActivitiesOnce()
+            .filter { includeCompleted || !it.isCompleted }
+            .let { list ->
+                if (prefersToday) list.sortedByDescending { it.dateEpochDay == today } else list
+            }
+
+        val targetTitle = params?.optString("title", "")?.trim().orEmpty()
+        if (targetTitle.isNotBlank()) {
+            return all.firstOrNull { it.title.contains(targetTitle, ignoreCase = true) }
+                ?: all.firstOrNull { targetTitle.contains(it.title, ignoreCase = true) }
+        }
+        all.firstOrNull { userMessage.contains(it.title, ignoreCase = true) }?.let { return it }
+
+        val cleanedUserWords = userMessage.lowercase()
+            .split(Regex("\\s+"))
+            .filter { it.length >= 3 && it !in setOf("today", "today's", "task", "mark", "completed", "complete", "امروز", "کار", "وظیفه", "انجام", "شد", "بزن") }
+        return all.firstOrNull { task ->
+            val lowerTask = task.title.lowercase()
+            cleanedUserWords.any { w -> lowerTask.contains(w) }
+        }
+    }
+
+    private fun extractTaskTitleFallback(original: String): String {
+        val lower = original.lowercase().trim()
+        if (lower.startsWith("add ") || lower.startsWith("schedule ") || lower.startsWith("create task ")) {
+            return original
+                .replace(Regex("^(?i)(add|schedule|create task)\\s+"), "")
+                .replace(Regex("(?i)\\b(today|tomorrow|at\\s+\\d{1,2}(:\\d{2})?\\s*(am|pm)?)\\b"), "")
+                .replace(Regex("\\s+"), " ")
+                .trim { it.isWhitespace() || it in charArrayOf('.', '!', '؟', ',', '،') }
+        }
+        return original
+            .replace(Regex("^(لطفاً|لطفا|بی زحمت|میشه)?\\s*(برای|واسه)?\\s*(امروز|فردا|پس‌فردا|پس فردا)?\\s*"), "")
+            .replace(Regex("ساعت\\s*[۰-۹0-9]{1,2}(?:[:：][۰-۹0-9]{1,2})?\\s*(صبح|ظهر|بعدازظهر|عصر|شب)?"), "")
+            .replace(Regex("(با|همراه با)?\\s*(یادآور|آلارم)\\s*(هم)?\\s*(بذار|بگذار|تنظیم کن|بزن|داشته باشه)?"), "")
+            .replace(Regex("(را|رو)?\\s*(در|تو|به)\\s*برنامه[\u200C]?(?:ام|م)?\\s*(قرار بده|اضافه کن|بذار|ثبت کن|بنویس)"), "")
+            .replace(Regex("^(افزودن|اضافه کردن|ایجاد|ساخت|ثبت)\\s*(کار|فعالیت|وظیفه)?\\s*(جدید)?[:：]?\\s*"), "")
+            .replace(Regex("(اضافه کن|ثبت کن|قرار بده|بساز)$"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun estimateDuration(title: String): Int {
+        val t = title.lowercase()
+        return when {
+            t.contains("ورزش") || t.contains("دویدن") || t.contains("exercise") || t.contains("gym") -> 45
+            t.contains("مطالعه") || t.contains("خواندن") || t.contains("درس") || t.contains("reading") -> 40
+            t.contains("پروژه") || t.contains("کد") || t.contains("برنامه‌نویسی") -> 60
+            else -> 30
+        }
+    }
+
+    private fun inferDayOffset(normalized: String): Long = when {
+        normalized.contains("پس‌فردا") || normalized.contains("پس فردا") -> 2L
+        normalized.contains("فردا") || normalized.contains("فراد") || normalized.lowercase().contains("tomorrow") -> 1L
+        else -> 0L
+    }
+
+    private fun inferTimeMinutes(normalized: String): Int? {
+        val match = Regex("(?:ساعت|at)\\s*(\\d{1,2})(?:[:：](\\d{1,2}))?(?:\\s*(صبح|ظهر|عصر|بعدازظهر|شب|am|pm))?", RegexOption.IGNORE_CASE)
+            .find(normalized) ?: return null
+        var h = match.groupValues[1].toIntOrNull()?.coerceIn(0, 23) ?: return null
+        val m = match.groupValues[2].toIntOrNull()?.coerceIn(0, 59) ?: 0
+        val period = match.groupValues[3].lowercase()
+        if ((period in listOf("عصر", "بعدازظهر", "شب", "pm")) && h in 1..11) {
+            h += 12
+        } else if (period in listOf("صبح", "am") && h == 12) {
+            h = 0
+        }
+        return h * 60 + m
+    }
+
+    private fun inferPriority(normalized: String): Int = when {
+        normalized.contains("فوری") || normalized.contains("مهم") || normalized.lowercase().contains("high") -> 3
+        normalized.contains("کم") || normalized.contains("سبک") || normalized.lowercase().contains("low") -> 1
+        else -> 2
+    }
+
+    private fun parseTimeToMinutes(timeStr: String?): Int? {
+        if (timeStr.isNullOrBlank()) return null
+        val clean = PersianTextUtils.toEnglishDigits(timeStr).trim()
+        val match = Regex("(\\d{1,2}):(\\d{1,2})").find(clean) ?: Regex("(\\d{1,2})").find(clean)
+        return match?.let {
+            val h = it.groupValues[1].toIntOrNull()?.coerceIn(0, 23) ?: return null
+            val m = if (it.groupValues.size > 2) it.groupValues[2].toIntOrNull()?.coerceIn(0, 59) ?: 0 else 0
+            h * 60 + m
+        }
+    }
+}
+
+typealias TaskExecutionEngine = TaskManagementEngine

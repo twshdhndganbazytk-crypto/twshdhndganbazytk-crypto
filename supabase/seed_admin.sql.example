@@ -1,0 +1,17 @@
+-- Safely grant admin access to an existing Supabase Auth user.
+-- Step 1: Create the administrator account inside Supabase Dashboard -> Authentication -> Users
+--         (Public sign-up is intentionally disabled; NEVER hardcode passwords in SQL or source code).
+-- Step 2: Run this script in Supabase SQL Editor after replacing the email below with your owner email.
+
+INSERT INTO public.admin_users (user_id, role, is_active, display_name)
+SELECT
+    u.id,
+    'super_admin',
+    true,
+    COALESCE(u.raw_user_meta_data ->> 'full_name', 'پشتیبانی همراه تک۱')
+FROM auth.users u
+WHERE lower(u.email) = lower('REPLACE_WITH_ADMIN_EMAIL@example.com')
+ON CONFLICT (user_id) DO UPDATE
+SET
+    role = EXCLUDED.role,
+    is_active = true;

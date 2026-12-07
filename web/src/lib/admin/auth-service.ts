@@ -243,6 +243,50 @@ export async function createPersistentAdminSession(
   };
 }
 
+export async function authorizeGoogleOAuthAdminAndCreateSession(
+  supabaseAdmin: SupabaseClient,
+  userId: string,
+  userAgent: string,
+  nowMs = Date.now()
+): Promise<
+  | {
+      ok: true;
+      session: {
+        sessionId: string;
+        cookieValue: string;
+        maxAgeSeconds: number;
+      };
+    }
+  | { ok: false; reason: "not_admin" | "db_error" }
+> {
+  const { data: adminRow, error } = await supabaseAdmin
+    .from("admin_users")
+    .select("user_id, role, is_active")
+    .eq("user_id", userId)
+    .eq("is_active", true)
+    .maybeSingle();
+
+  if (error) {
+    return { ok: false, reason: "db_error" };
+  }
+
+  if (!adminRow || !VALID_ADMIN_ROLES.has(String(adminRow.role ?? ""))) {
+    return { ok: false, reason: "not_admin" };
+  }
+
+  try {
+    const session = await createPersistentAdminSession(
+      supabaseAdmin,
+      userId,
+      userAgent,
+      nowMs
+    );
+    return { ok: true, session };
+  } catch {
+    return { ok: false, reason: "db_error" };
+  }
+}
+
 export async function inspectAdminLoginStatusWithClient(
   supabaseAdmin: SupabaseClient | null
 ): Promise<AdminLoginStatus> {

@@ -16,6 +16,7 @@ import {
   verifySameOriginMutation,
 } from "../admin/request-security.ts";
 import {
+  authorizeGoogleOAuthAdminAndCreateSession,
   createPersistentAdminSession,
   inspectAdminLoginStatusWithClient,
   resolveBootstrapAdminUser,
@@ -690,6 +691,49 @@ describe("Passwordless WebAuthn Passkey & Persistent Cookie Session Security", (
       } else {
         process.env.ADMIN_PASSKEY_SETUP_SECRET = prevSecret;
       }
+    }
+  });
+
+  it("authorizes active admin_users via Google OAuth and blocks non-admin or inactive accounts", async () => {
+    const mock = new MockAdminSupabase();
+    seedAdminFixtures(mock);
+    const client = mock as unknown as SupabaseClient;
+
+    // Active admin succeeds and receives persistent HttpOnly session
+    const okOAuth = await authorizeGoogleOAuthAdminAndCreateSession(
+      client,
+      ADMIN_ID,
+      "Chrome/132"
+    );
+    assert.equal(okOAuth.ok, true);
+    if (okOAuth.ok) {
+      const verified = await verifyAdminSessionCookieAgainstDb(
+        okOAuth.session.cookieValue,
+        client
+      );
+      assert.equal(verified.ok, true);
+    }
+
+    // Inactive admin blocked
+    const inactiveOAuth = await authorizeGoogleOAuthAdminAndCreateSession(
+      client,
+      INACTIVE_ADMIN_ID,
+      "Chrome/132"
+    );
+    assert.equal(inactiveOAuth.ok, false);
+    if (!inactiveOAuth.ok) {
+      assert.equal(inactiveOAuth.reason, "not_admin");
+    }
+
+    // Non-admin user blocked
+    const nonAdminOAuth = await authorizeGoogleOAuthAdminAndCreateSession(
+      client,
+      NON_ADMIN_ID,
+      "Chrome/132"
+    );
+    assert.equal(nonAdminOAuth.ok, false);
+    if (!nonAdminOAuth.ok) {
+      assert.equal(nonAdminOAuth.reason, "not_admin");
     }
   });
 });

@@ -24,6 +24,27 @@ interface PasskeyAuthViewProps {
   hasBootstrapSecret: boolean;
   migrationRequired: boolean;
   schemaErrorCode?: string;
+  oauthError?: string;
+}
+
+function mapOAuthErrorToPersian(code?: string): string | null {
+  switch (code) {
+    case "provider_disabled":
+      return "ورود با Google هنوز در بخش Authentication ← Providers در داشبورد Supabase فعال نشده است. Google را فعال کنید و آدرس بازگشت /api/admin/oauth/callback را در URL Configuration ثبت نمایید.";
+    case "not_admin":
+      return "این حساب Google به‌عنوان مدیر فعال در جدول public.admin_users ثبت نشده است.";
+    case "oauth_denied":
+      return "فرآیند ورود با حساب Google لغو شد.";
+    case "exchange_failed":
+    case "missing_code":
+    case "oauth_start_failed":
+      return "اتصال به احراز هویت Google کامل نشد. تنظیمات Redirect URL را در Supabase بررسی کرده و دوباره تلاش کنید.";
+    case "db_error":
+    case "not_configured":
+      return "خطا در بررسی مجوز مدیر در سرور Supabase.";
+    default:
+      return null;
+  }
 }
 
 function mapWebAuthnErrorToPersian(err: unknown): string {
@@ -54,14 +75,18 @@ export default function PasskeyAuthView({
   hasBootstrapSecret,
   migrationRequired,
   schemaErrorCode,
+  oauthError,
 }: PasskeyAuthViewProps) {
   const router = useRouter();
 
   const [webAuthnSupported, setWebAuthnSupported] = useState(true);
   const [setupCode, setSetupCode] = useState("");
   const [deviceLabel, setDeviceLabel] = useState("دستگاه اصلی مدیر");
+  const [showPasskeyOption, setShowPasskeyOption] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(() =>
+    mapOAuthErrorToPersian(oauthError)
+  );
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -214,8 +239,7 @@ export default function PasskeyAuthView({
             پنل مدیریت پشتیبانی همراه تک۱
           </h1>
           <p className="mt-1.5 text-sm text-slate-400">
-            احراز هویت بدون ایمیل و رمز عبور با کلید عبور سخت‌افزاری / بیومتریک
-            (Passkey)
+            ورود مستقیم مدیران تاییدشده بدون وارد کردن رمز عبور و کد
           </p>
         </div>
 
@@ -271,119 +295,139 @@ export default function PasskeyAuthView({
               </div>
             )}
 
-            {hasEnrolledPasskey ? (
-              <div className="space-y-4">
-                <div className="rounded-2xl border border-tak1-border bg-tak1-card/70 p-4 text-xs leading-6 text-slate-300">
-                  برای ورود مستقیم با اثر انگشت، Face ID، Windows Hello یا قفل صفحه
-                  دستگاه، دکمه زیر را لمس کنید. پس از ورود، نشست شما به‌صورت پایدار
-                  حفظ می‌شود.
-                </div>
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-tak1-blue/30 bg-tak1-blue/10 p-3.5 text-xs leading-6 text-blue-200">
+                بدون نیاز به رمز عبور، کد یا پنجره گذرکلید: فقط با یک کلیک روی
+                دکمه زیر با حساب Google خودتان وارد شوید. نشست شما تا ۳۰ روز
+                به‌صورت پایدار حفظ می‌شود.
+              </div>
 
+              <a
+                href="/api/admin/oauth/google"
+                className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-l from-tak1-blue to-tak1-purple px-4 py-3.5 text-sm font-bold text-white shadow-lg shadow-tak1-blue/25 transition hover:brightness-110"
+              >
+                <ShieldCheck className="h-5 w-5" />
+                <span>ورود مستقیم با حساب Google</span>
+              </a>
+
+              <div className="pt-2 text-center">
                 <button
                   type="button"
-                  disabled={busy || !webAuthnSupported}
-                  onClick={() => void handlePasskeySignIn()}
-                  className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-l from-tak1-blue to-tak1-purple px-4 py-3.5 text-sm font-bold text-white shadow-lg shadow-tak1-blue/25 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+                  onClick={() => setShowPasskeyOption((prev) => !prev)}
+                  className="text-xs text-slate-400 underline-offset-4 transition hover:text-slate-200 hover:underline"
                 >
-                  <Fingerprint className="h-5 w-5" />
-                  <span>
-                    {busy ? "در انتظار تایید دستگاه..." : "ورود مستقیم با Passkey (بدون رمز)"}
-                  </span>
+                  {showPasskeyOption
+                    ? "بستن گزینه Passkey"
+                    : "یا ورود / ثبت با Passkey (اختیاری)"}
                 </button>
               </div>
-            ) : !hasBootstrapSecret ? (
-              <form onSubmit={handleInitialEnrollment} className="space-y-4">
-                <div className="rounded-2xl border border-tak1-blue/30 bg-tak1-blue/10 p-3.5 text-xs leading-6 text-blue-200">
-                  بدون نیاز به ایمیل، رمز عبور یا کد: فقط با یک کلیک مرورگر/دستگاه
-                  خود را تایید کنید تا مستقیم وارد داشبورد شوید و نشست شما پایدار
-                  بماند (ثبت اولیه پس از اولین کلیک قفل می‌شود).
-                </div>
+            </div>
 
-                <button
-                  type="submit"
-                  disabled={busy || !webAuthnSupported}
-                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-tak1-blue to-tak1-purple px-4 py-3.5 text-sm font-bold text-white shadow-lg shadow-tak1-blue/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <Fingerprint className="h-5 w-5" />
-                  <span>
-                    {busy
-                      ? "در حال ورود مستقیم..."
-                      : "ورود مستقیم با یک کلیک (Passkey)"}
-                  </span>
-                </button>
-              </form>
-            ) : (
-              <form onSubmit={handleInitialEnrollment} className="space-y-4">
-                <div className="rounded-2xl border border-tak1-blue/30 bg-tak1-blue/10 p-3.5 text-xs leading-6 text-blue-200">
-                  این پنل هنوز کلید عبوری ندارد. چون متغیر{" "}
-                  <code className="font-mono">ADMIN_PASSKEY_SETUP_SECRET</code> در
-                  سرور تنظیم شده است، برای این نوبت اول آن را وارد کنید (یا برای
-                  راه‌اندازی تک‌کلیک بدون هیچ کدی، آن متغیر را از Render حذف کنید).
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="setup-code"
-                    className="mb-1.5 block text-xs font-medium text-slate-300"
+            {showPasskeyOption && (
+              <div className="mt-4 border-t border-tak1-border pt-4">
+                {hasEnrolledPasskey ? (
+                  <button
+                    type="button"
+                    disabled={busy || !webAuthnSupported}
+                    onClick={() => void handlePasskeySignIn()}
+                    className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-tak1-border bg-tak1-card px-4 py-3 text-sm font-semibold text-slate-200 transition hover:border-tak1-blue hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    کد راه‌اندازی یک‌بارمصرف سرور
-                  </label>
-                  <div className="relative">
-                    <KeyRound className="pointer-events-none absolute right-3.5 top-3.5 h-4 w-4 text-slate-400" />
-                    <input
-                      id="setup-code"
-                      type="password"
-                      dir="ltr"
-                      required
-                      autoComplete="off"
-                      value={setupCode}
-                      onChange={(e) => setSetupCode(e.target.value)}
-                      placeholder="ADMIN_PASSKEY_SETUP_SECRET"
-                      className="w-full rounded-xl border border-tak1-border bg-tak1-card py-2.5 pl-4 pr-10 text-sm text-white placeholder-slate-500 outline-none transition focus:border-tak1-blue focus:ring-2 focus:ring-tak1-blue/30"
-                    />
-                  </div>
-                </div>
+                    <Fingerprint className="h-5 w-5 text-tak1-blue" />
+                    <span>
+                      {busy
+                        ? "در انتظار تایید دستگاه..."
+                        : "ورود با Passkey ثبت‌شده"}
+                    </span>
+                  </button>
+                ) : !hasBootstrapSecret ? (
+                  <form onSubmit={handleInitialEnrollment} className="space-y-3">
+                    <button
+                      type="submit"
+                      disabled={busy || !webAuthnSupported}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-tak1-border bg-tak1-card px-4 py-3 text-sm font-semibold text-slate-200 transition hover:border-tak1-blue hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <Fingerprint className="h-5 w-5 text-tak1-blue" />
+                      <span>
+                        {busy
+                          ? "در حال ثبت کلید عبور..."
+                          : "ثبت و ورود با Passkey"}
+                      </span>
+                    </button>
+                  </form>
+                ) : (
+                  <form onSubmit={handleInitialEnrollment} className="space-y-4">
+                    <div className="rounded-2xl border border-tak1-blue/30 bg-tak1-blue/10 p-3.5 text-xs leading-6 text-blue-200">
+                      چون متغیر{" "}
+                      <code className="font-mono">ADMIN_PASSKEY_SETUP_SECRET</code>{" "}
+                      تنظیم شده است، برای ثبت Passkey کد راه‌اندازی را وارد کنید.
+                    </div>
 
-                <div>
-                  <label
-                    htmlFor="device-label"
-                    className="mb-1.5 block text-xs font-medium text-slate-300"
-                  >
-                    نام دستگاه کلید عبور (اختیاری)
-                  </label>
-                  <div className="relative">
-                    <Smartphone className="pointer-events-none absolute right-3.5 top-3.5 h-4 w-4 text-slate-400" />
-                    <input
-                      id="device-label"
-                      type="text"
-                      maxLength={80}
-                      value={deviceLabel}
-                      onChange={(e) => setDeviceLabel(e.target.value)}
-                      placeholder="مثلاً گوشی یا لپ‌تاپ مدیر"
-                      className="w-full rounded-xl border border-tak1-border bg-tak1-card py-2.5 pl-4 pr-10 text-sm text-white placeholder-slate-500 outline-none transition focus:border-tak1-blue focus:ring-2 focus:ring-tak1-blue/30"
-                    />
-                  </div>
-                </div>
+                    <div>
+                      <label
+                        htmlFor="setup-code"
+                        className="mb-1.5 block text-xs font-medium text-slate-300"
+                      >
+                        کد راه‌اندازی یک‌بارمصرف سرور
+                      </label>
+                      <div className="relative">
+                        <KeyRound className="pointer-events-none absolute right-3.5 top-3.5 h-4 w-4 text-slate-400" />
+                        <input
+                          id="setup-code"
+                          type="password"
+                          dir="ltr"
+                          required
+                          autoComplete="off"
+                          value={setupCode}
+                          onChange={(e) => setSetupCode(e.target.value)}
+                          placeholder="ADMIN_PASSKEY_SETUP_SECRET"
+                          className="w-full rounded-xl border border-tak1-border bg-tak1-card py-2.5 pl-4 pr-10 text-sm text-white placeholder-slate-500 outline-none transition focus:border-tak1-blue focus:ring-2 focus:ring-tak1-blue/30"
+                        />
+                      </div>
+                    </div>
 
-                <button
-                  type="submit"
-                  disabled={busy || !webAuthnSupported}
-                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-tak1-blue to-tak1-purple px-4 py-3.5 text-sm font-bold text-white shadow-lg shadow-tak1-blue/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <Fingerprint className="h-5 w-5" />
-                  <span>
-                    {busy ? "در حال ثبت کلید عبور..." : "ثبت اولین کلید عبور (Passkey)"}
-                  </span>
-                </button>
-              </form>
+                    <div>
+                      <label
+                        htmlFor="device-label"
+                        className="mb-1.5 block text-xs font-medium text-slate-300"
+                      >
+                        نام دستگاه کلید عبور (اختیاری)
+                      </label>
+                      <div className="relative">
+                        <Smartphone className="pointer-events-none absolute right-3.5 top-3.5 h-4 w-4 text-slate-400" />
+                        <input
+                          id="device-label"
+                          type="text"
+                          maxLength={80}
+                          value={deviceLabel}
+                          onChange={(e) => setDeviceLabel(e.target.value)}
+                          placeholder="مثلاً گوشی یا لپ‌تاپ مدیر"
+                          className="w-full rounded-xl border border-tak1-border bg-tak1-card py-2.5 pl-4 pr-10 text-sm text-white placeholder-slate-500 outline-none transition focus:border-tak1-blue focus:ring-2 focus:ring-tak1-blue/30"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={busy || !webAuthnSupported}
+                      className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl border border-tak1-border bg-tak1-card px-4 py-3 text-sm font-semibold text-white transition hover:border-tak1-blue disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <Fingerprint className="h-5 w-5 text-tak1-blue" />
+                      <span>
+                        {busy
+                          ? "در حال ثبت کلید عبور..."
+                          : "ثبت اولین کلید عبور (Passkey)"}
+                      </span>
+                    </button>
+                  </form>
+                )}
+              </div>
             )}
           </>
         )}
 
         <p className="mt-6 text-center text-xs leading-5 text-slate-500">
           ورود با ایمیل و رمز عبور غیرفعال شده است. دسترسی فقط برای مدیران فعال در{" "}
-          <span className="font-mono">admin_users</span> با تایید امضای کریپتوگرافیک
-          Passkey مجاز است.
+          <span className="font-mono">admin_users</span> مجاز است.
         </p>
       </div>
     </main>

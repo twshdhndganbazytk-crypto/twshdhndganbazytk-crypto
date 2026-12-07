@@ -21,9 +21,9 @@
 ### متغیرهای محرمانه فقط سمت سرور (هرگز پیشوند `NEXT_PUBLIC_` ندهید!)
 - `SUPABASE_SERVICE_ROLE_KEY` — کلید Service Role پروژه Supabase (فقط در سرور Next.js برای بررسی `admin_users`، مدیریت Passkeyها و Sessionها و پل سروری Supabase Auth)
 - `ADMIN_SESSION_SECRET` — رشته تصادفی حداقل ۳۲ بایتی برای امضای کوکی‌های پایدار نشست مدیر (`HttpOnly`) تا بعد از ریستارت سرور یا مرورگر معتبر بمانند
-- `ADMIN_PASSKEY_SETUP_SECRET` — کد یک‌بارمصرف راه‌اندازی (حداقل ۸ کاراکتر) که **فقط** تا پیش از ثبت اولین Passkey استفاده می‌شود و بلافاصله پس از ثبت اولین کلید عبور قفل می‌گردد
 
 ### متغیرهای اختیاری
+- `ADMIN_PASSKEY_SETUP_SECRET` — **اختیاری** (حداقل ۸ کاراکتر). اگر تنظیم **نشود** (یا حذف شود)، صفحه اول بدون نیاز به وارد کردن هیچ کدی، با **یک کلیک** اولین Passkey را ثبت و بلافاصله قفل می‌شود.
 - `ADMIN_BOOTSTRAP_EMAIL` — در صورت وجود چند مدیر فعال، مشخص می‌کند اولین Passkey برای کدام ایمیل ثبت شود
 - `WEBAUTHN_ORIGIN` و `WEBAUTHN_RP_ID` — در صورت استقرار پشت دامنه سفارشی یا پراکسی چندلایه (مثلاً `https://support.yourdomain.com` و `support.yourdomain.com`)
 
@@ -35,16 +35,15 @@
    - **Root Directory:** `web`
    - **Build Command:** `npm ci && npm run build`
    - **Start Command:** `npm run start`
-3. در تب **Environment**، متغیرهای بخش ۲ (`NEXT_PUBLIC_SUPABASE_URL`، `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`، `SUPABASE_SERVICE_ROLE_KEY`، `ADMIN_SESSION_SECRET`، `ADMIN_PASSKEY_SETUP_SECRET`) را اضافه کنید.
+3. در تب **Environment**، متغیرهای `NEXT_PUBLIC_SUPABASE_URL`، `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`، `SUPABASE_SERVICE_ROLE_KEY` و `ADMIN_SESSION_SECRET` را اضافه کنید (اگر می‌خواهید در اولین ورود هیچ کدی نخواهد، `ADMIN_PASSKEY_SETUP_SECRET` را خالی بگذارید یا نسازید).
 4. در تنظیمات Edge Functionهای Supabase (`ALLOWED_WEB_ORIGINS`) نشانی کامل دامنه Render (مثلاً `https://tak1-support-admin.onrender.com`) را نیز اضافه کنید.
 
 ---
 
 ## ۴. ثبت اولیه کلید عبور (Initial Passkey Enrollment)
-1. پس از اجرای Migration `0003` و بالا آمدن سرویس روی Render (یا `https://...`), نشانی `/admin/login` را باز کنید.
-2. در اولین مراجعه (وقتی هنوز هیچ کلید عبوری ثبت نشده است)، فرم راه‌اندازی اولیه بدون ایمیل و رمز عبور نمایش داده می‌شود.
-3. مقدار `ADMIN_PASSKEY_SETUP_SECRET` را وارد کرده و دکمه **«ثبت اولین کلید عبور (Passkey)»** را بزنید و اثر انگشت، Face ID یا قفل صفحه دستگاه خود را تایید کنید.
-4. پس از ثبت اولین Passkey:
+1. پس از اجرای Migration `0003` در Supabase و بالا آمدن سرویس روی Render، نشانی `/admin/login` را باز کنید.
+2. در اولین مراجعه (وقتی هنوز هیچ کلید عبوری ثبت نشده است)، بدون نیاز به ایمیل و رمز عبور، دکمه **«ورود مستقیم و ثبت Passkey روی این دستگاه»** را بزنید و اثر انگشت، Face ID یا قفل صفحه دستگاه خود را تایید کنید.
+3. پس از ثبت اولین Passkey:
    - ثبت‌نام اولیه به‌طور خودکار **قفل** می‌شود و کسی دیگر نمی‌تواند کلید جدید ثبت کند.
    - نشست شما با کوکی `HttpOnly; Secure; SameSite=Lax` تا ۳۰ روز ذخیره می‌ماند و با بستن و باز کردن مرورگر هم وارد پنل می‌مانید.
    - برای افزودن کلید عبور دوم (مثلاً روی موبایل یا لپ‌تاپ دیگر)، از داخل خود داشبورد روی دکمه **«کلیدهای عبور»** کلیک کنید.

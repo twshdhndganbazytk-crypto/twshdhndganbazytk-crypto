@@ -150,21 +150,27 @@ export async function authorizePasskeyRegistration(params: {
     };
   }
 
-  const { count: existingPasskeyCount, error: countErr } =
+  // Use regular GET select instead of head:true so postgrest-js preserves 404/PGRST205 errors
+  const { data: existingPasskeys, error: countErr } =
     await params.supabaseAdmin
       .from("admin_passkeys")
-      .select("id", { count: "exact", head: true })
-      .in("user_id", activeIds);
+      .select("id")
+      .in("user_id", activeIds)
+      .limit(1);
 
   if (countErr) {
+    const code = String((countErr as { code?: string }).code ?? "");
+    const isMissingTable = code === "PGRST205" || code === "42P01";
     return {
       ok: false,
       status: 500,
-      error: "خطا در بررسی کلیدهای عبور ثبت‌شده.",
+      error: isMissingTable
+        ? "جداول Passkey هنوز در Supabase ساخته نشده‌اند. لطفاً فایل 202612070003_tak1_admin_passkeys.sql را در SQL Editor اجرا کنید."
+        : `خطا در بررسی کلیدهای عبور ثبت‌شده (${code || "DB"}).`,
     };
   }
 
-  if ((existingPasskeyCount ?? 0) > 0) {
+  if ((existingPasskeys?.length ?? 0) > 0) {
     return {
       ok: false,
       status: 403,
@@ -178,23 +184,26 @@ export async function authorizePasskeyRegistration(params: {
     process.env.ADMIN_PASSKEY_SETUP_SECRET ??
     ""
   ).trim();
-  if (expectedSecret.length < 8) {
-    return {
-      ok: false,
-      status: 403,
-      error:
-        "متغیر سروری ADMIN_PASSKEY_SETUP_SECRET برای راه‌اندازی اولیه تنظیم نشده است.",
-    };
-  }
 
-  const suppliedCode =
-    typeof params.setupCode === "string" ? params.setupCode.trim() : "";
-  if (!suppliedCode || !timingSafeEqualStrings(suppliedCode, expectedSecret)) {
-    return {
-      ok: false,
-      status: 403,
-      error: "کد راه‌اندازی یک‌بارمصرف معتبر نیست.",
-    };
+  if (expectedSecret.length > 0) {
+    if (expectedSecret.length < 8) {
+      return {
+        ok: false,
+        status: 403,
+        error:
+          "مقدار ADMIN_PASSKEY_SETUP_SECRET باید حداقل ۸ کاراکتر باشد یا برای ثبت بدون کد، خالی گذاشته شود.",
+      };
+    }
+
+    const suppliedCode =
+      typeof params.setupCode === "string" ? params.setupCode.trim() : "";
+    if (!suppliedCode || !timingSafeEqualStrings(suppliedCode, expectedSecret)) {
+      return {
+        ok: false,
+        status: 403,
+        error: "کد راه‌اندازی یک‌بارمصرف معتبر نیست.",
+      };
+    }
   }
 
   const bootstrap = await resolveBootstrapAdminUser(params.supabaseAdmin);
@@ -222,16 +231,46 @@ export async function beginPasskeyRegistration(params: {
   rp: WebAuthnRpConfig;
   authz: PasskeyAuthzResult;
 }) {
-  const { data: existingRows, error: listErr } = await params.supabaseAdmin
+  let existingRows: Array<{ credential_id: string; transports?: unknown }> = [];
+  const { data: primaryRows, error: listErr } = await params.supabaseAdmin
     .from("admin_passkeys")
     .select("credential_id, transports")
     .eq("user_id", params.authz.userId);
 
   if (listErr) {
-    throw new Error("خطا در خواندن کلیدهای عبور قبلی مدیر.");
+    const code = String((listErr as { code?: string }).code ?? "");
+    const message = String((listErr as { message?: string }).message ?? "");
+    console.error("[tak1-passkey] list existing passkeys failed:", code, message);
+
+    if (code === "PGRST204" || code === "42703") {
+      const { data: fallbackRows, error: fallbackErr } =
+        await params.supabaseAdmin
+          .from("admin_passkeys")
+          .select("credential_id")
+          .eq("user_id", params.authz.userId);
+      if (fallbackErr) {
+        throw new Error(
+          `خطا در خواندن کلیدهای عبور قبلی مدیر (${String((fallbackErr as { code?: string }).code ?? "DB")}).`
+        );
+      }
+      existingRows = (fallbackRows ?? []) as Array<{ credential_id: string }>;
+    } else if (code === "PGRST205" || code === "42P01") {
+      throw new Error(
+        "جدول admin_passkeys در Supabase یافت نشد. لطفاً Migration 202612070003_tak1_admin_passkeys.sql را در SQL Editor اجرا کنید."
+      );
+    } else {
+      throw new Error(
+        `خطا در خواندن کلیدهای عبور قبلی مدیر (${code || "DB"}).`
+      );
+    }
+  } else {
+    existingRows = (primaryRows ?? []) as Array<{
+      credential_id: string;
+      transports?: unknown;
+    }>;
   }
 
-  const excludeCredentials = (existingRows ?? []).map((row) => ({
+  const excludeCredentials = existingRows.map((row) => ({
     id: String(row.credential_id),
     transports: normalizeTransports(row.transports),
   }));
@@ -343,6 +382,27 @@ export async function completePasskeyRegistration(params: {
 
   const { credential, credentialDeviceType, credentialBackedUp } =
     verification.registrationInfo;
+
+  if (params.authz.mode === "initial_bootstrap") {
+    const { data: raceCheck, error: raceErr } = await params.supabaseAdmin
+      .from("admin_passkeys")
+      .select("id")
+      .limit(1);
+    if (raceErr) {
+      return {
+        ok: false,
+        status: 500,
+        error: "خطا در بررسی وضعیت کلیدهای عبور ثبت‌شده.",
+      };
+    }
+    if ((raceCheck?.length ?? 0) > 0) {
+      return {
+        ok: false,
+        status: 409,
+        error: "کلید عبور اولیه قبلاً ثبت شده و ثبت‌نام قفل شده است.",
+      };
+    }
+  }
 
   const passkeyId = crypto.randomUUID();
   const publicKeyB64 = Buffer.from(credential.publicKey).toString("base64url");

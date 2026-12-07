@@ -90,6 +90,7 @@ class MockAdminSupabase {
       const filters: Array<(r: Row) => boolean> = [];
       let orderCol: string | null = null;
       let orderAsc = true;
+      let rowLimit: number | null = null;
       let singleMode: "single" | "maybeSingle" | null = null;
 
       const exec = async (): Promise<{
@@ -99,11 +100,17 @@ class MockAdminSupabase {
       }> => {
         const rows = db.tables[table];
         if (!rows) {
-          return { data: null, error: { message: `Unknown table ${table}` } };
+          return {
+            data: null,
+            error: {
+              code: "PGRST205",
+              message: `Could not find the table 'public.${table}' in the schema cache`,
+            },
+          };
         }
 
         if (mode === "select") {
-          const matched = rows
+          let matched = rows
             .filter((r) => filters.every((f) => f(r)))
             .map((r) => ({ ...r }));
           if (orderCol) {
@@ -113,6 +120,9 @@ class MockAdminSupabase {
               const bv = String(b[c] ?? "");
               return orderAsc ? av.localeCompare(bv) : bv.localeCompare(av);
             });
+          }
+          if (rowLimit !== null) {
+            matched = matched.slice(0, rowLimit);
           }
           if (selectOptions?.head) {
             return { data: null, count: matched.length, error: null };
@@ -184,6 +194,10 @@ class MockAdminSupabase {
         order(col: string, opts?: { ascending?: boolean }) {
           orderCol = col;
           orderAsc = opts?.ascending !== false;
+          return builder;
+        },
+        limit(n: number) {
+          rowLimit = n;
           return builder;
         },
         select(_cols?: string, opts?: { count?: string; head?: boolean }) {
@@ -621,5 +635,61 @@ describe("Passwordless WebAuthn Passkey & Persistent Cookie Session Security", (
     });
     // Because activeIds is empty when only admin is disabled, beginPasskeyAuthentication returns 404
     assert.equal(authOpts2.ok, false);
+  });
+
+  it("supports zero-secret one-tap first-run Passkey claim when setup secret is unset, and detects missing migration", async () => {
+    const mock = new MockAdminSupabase();
+    seedAdminFixtures(mock);
+    const client = mock as unknown as SupabaseClient;
+
+    // Missing admin_passkeys table surfaces migrationRequired=true cleanly
+    const missingMock = new MockAdminSupabase();
+    seedAdminFixtures(missingMock);
+    delete (missingMock.tables as Record<string, unknown>).admin_passkeys;
+    const missingStatus = await inspectAdminLoginStatusWithClient(
+      missingMock as unknown as SupabaseClient
+    );
+    assert.equal(missingStatus.migrationRequired, true);
+    assert.equal(missingStatus.schemaErrorCode, "PGRST205");
+
+    // When ADMIN_PASSKEY_SETUP_SECRET is unset (""), initial Passkey claim needs zero setup code
+    const prevSecret = process.env.ADMIN_PASSKEY_SETUP_SECRET;
+    process.env.ADMIN_PASSKEY_SETUP_SECRET = "";
+    try {
+      const zeroCodeAuthz = await authorizePasskeyRegistration({
+        supabaseAdmin: client,
+        configuredSetupSecret: "",
+      });
+      assert.equal(zeroCodeAuthz.ok, true);
+      if (zeroCodeAuthz.ok) {
+        assert.equal(zeroCodeAuthz.authz.mode, "initial_bootstrap");
+        assert.equal(zeroCodeAuthz.authz.userId, ADMIN_ID);
+      }
+
+      // Once a Passkey exists, unauthenticated registration is permanently locked even without setup secret
+      mock.tables.admin_passkeys.push({
+        id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+        user_id: ADMIN_ID,
+        credential_id: "cred-1",
+        public_key: "pk-1",
+        counter: 0,
+        transports: ["internal"],
+        label: "Primary",
+      });
+      const lockedAfterClaim = await authorizePasskeyRegistration({
+        supabaseAdmin: client,
+        configuredSetupSecret: "",
+      });
+      assert.equal(lockedAfterClaim.ok, false);
+      if (!lockedAfterClaim.ok) {
+        assert.equal(lockedAfterClaim.status, 403);
+      }
+    } finally {
+      if (prevSecret === undefined) {
+        delete process.env.ADMIN_PASSKEY_SETUP_SECRET;
+      } else {
+        process.env.ADMIN_PASSKEY_SETUP_SECRET = prevSecret;
+      }
+    }
   });
 });

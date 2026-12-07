@@ -22,6 +22,8 @@ interface PasskeyAuthViewProps {
   hasEnrolledPasskey: boolean;
   hasActiveAdmin: boolean;
   hasBootstrapSecret: boolean;
+  migrationRequired: boolean;
+  schemaErrorCode?: string;
 }
 
 function mapWebAuthnErrorToPersian(err: unknown): string {
@@ -50,6 +52,8 @@ export default function PasskeyAuthView({
   hasEnrolledPasskey,
   hasActiveAdmin,
   hasBootstrapSecret,
+  migrationRequired,
+  schemaErrorCode,
 }: PasskeyAuthViewProps) {
   const router = useRouter();
 
@@ -62,6 +66,15 @@ export default function PasskeyAuthView({
 
   useEffect(() => {
     setWebAuthnSupported(browserSupportsWebAuthn());
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      const urlSetup = url.searchParams.get("setup")?.trim() ?? "";
+      if (urlSetup) {
+        setSetupCode(urlSetup);
+        url.searchParams.delete("setup");
+        window.history.replaceState({}, "", url.pathname + url.search);
+      }
+    }
   }, []);
 
   async function handlePasskeySignIn() {
@@ -131,7 +144,7 @@ export default function PasskeyAuthView({
       return;
     }
     const cleanCode = setupCode.trim();
-    if (!cleanCode) {
+    if (hasBootstrapSecret && !cleanCode) {
       setErrorMsg("لطفاً کد راه‌اندازی یک‌بارمصرف را وارد کنید.");
       return;
     }
@@ -142,7 +155,7 @@ export default function PasskeyAuthView({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          setupCode: cleanCode,
+          ...(hasBootstrapSecret ? { setupCode: cleanCode } : {}),
           deviceLabel: deviceLabel.trim(),
         }),
       });
@@ -163,7 +176,7 @@ export default function PasskeyAuthView({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          setupCode: cleanCode,
+          ...(hasBootstrapSecret ? { setupCode: cleanCode } : {}),
           challengeId: optData.challengeId,
           attestationResponse,
           deviceLabel: deviceLabel.trim(),
@@ -213,6 +226,21 @@ export default function PasskeyAuthView({
             <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code>) هنوز پیکربندی
             نشده‌اند.
           </div>
+        ) : migrationRequired ? (
+          <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs leading-6 text-amber-200">
+            <p className="font-bold text-amber-100">
+              جداول Passkey هنوز در پایگاه‌داده Supabase ساخته نشده‌اند
+              {schemaErrorCode ? ` (${schemaErrorCode})` : ""}.
+            </p>
+            <p className="mt-2">
+              فایل{" "}
+              <code className="font-mono text-white">
+                supabase/migrations/202612070003_tak1_admin_passkeys.sql
+              </code>{" "}
+              را در بخش <strong>SQL Editor</strong> پروژه Supabase خود اجرا کنید
+              و سپس این صفحه را تازه‌سازی نمایید.
+            </p>
+          </div>
         ) : !hasActiveAdmin ? (
           <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs leading-6 text-amber-200">
             هنوز هیچ مدیر فعالی در جدول{" "}
@@ -246,8 +274,8 @@ export default function PasskeyAuthView({
             {hasEnrolledPasskey ? (
               <div className="space-y-4">
                 <div className="rounded-2xl border border-tak1-border bg-tak1-card/70 p-4 text-xs leading-6 text-slate-300">
-                  برای ورود امن با اثر انگشت، Face ID، Windows Hello یا قفل صفحه
-                  گوشی، دکمه زیر را لمس کنید. پس از ورود، نشست شما به‌صورت پایدار
+                  برای ورود مستقیم با اثر انگشت، Face ID، Windows Hello یا قفل صفحه
+                  دستگاه، دکمه زیر را لمس کنید. پس از ورود، نشست شما به‌صورت پایدار
                   حفظ می‌شود.
                 </div>
 
@@ -259,23 +287,60 @@ export default function PasskeyAuthView({
                 >
                   <Fingerprint className="h-5 w-5" />
                   <span>
-                    {busy ? "در انتظار تایید دستگاه..." : "ورود بدون رمز با Passkey"}
+                    {busy ? "در انتظار تایید دستگاه..." : "ورود مستقیم با Passkey (بدون رمز)"}
                   </span>
                 </button>
               </div>
             ) : !hasBootstrapSecret ? (
-              <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs leading-6 text-amber-200">
-                برای ثبت اولین کلید عبور (Passkey)، متغیر سروری{" "}
-                <code className="font-mono">ADMIN_PASSKEY_SETUP_SECRET</code>{" "}
-                (حداقل ۸ کاراکتر) را در متغیرهای محیطی سرور (Render) تنظیم کنید و
-                صفحه را تازه‌سازی کنید.
-              </div>
+              <form onSubmit={handleInitialEnrollment} className="space-y-4">
+                <div className="rounded-2xl border border-tak1-blue/30 bg-tak1-blue/10 p-3.5 text-xs leading-6 text-blue-200">
+                  بدون نیاز به ایمیل یا رمز عبور: با یک کلیک، این دستگاه را با
+                  اثر انگشت، Face ID یا قفل صفحه به‌عنوان کلید عبور اصلی مدیر
+                  ثبت کنید و مستقیم وارد داشبورد شوید (پس از ثبت، راه‌اندازی اولیه
+                  به‌طور خودکار قفل می‌شود).
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="device-label"
+                    className="mb-1.5 block text-xs font-medium text-slate-300"
+                  >
+                    نام دستگاه کلید عبور (اختیاری)
+                  </label>
+                  <div className="relative">
+                    <Smartphone className="pointer-events-none absolute right-3.5 top-3.5 h-4 w-4 text-slate-400" />
+                    <input
+                      id="device-label"
+                      type="text"
+                      maxLength={80}
+                      value={deviceLabel}
+                      onChange={(e) => setDeviceLabel(e.target.value)}
+                      placeholder="مثلاً گوشی یا لپ‌تاپ مدیر"
+                      className="w-full rounded-xl border border-tak1-border bg-tak1-card py-2.5 pl-4 pr-10 text-sm text-white placeholder-slate-500 outline-none transition focus:border-tak1-blue focus:ring-2 focus:ring-tak1-blue/30"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={busy || !webAuthnSupported}
+                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-tak1-blue to-tak1-purple px-4 py-3.5 text-sm font-bold text-white shadow-lg shadow-tak1-blue/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Fingerprint className="h-5 w-5" />
+                  <span>
+                    {busy
+                      ? "در حال ثبت کلید عبور..."
+                      : "ورود مستقیم و ثبت Passkey روی این دستگاه"}
+                  </span>
+                </button>
+              </form>
             ) : (
               <form onSubmit={handleInitialEnrollment} className="space-y-4">
                 <div className="rounded-2xl border border-tak1-blue/30 bg-tak1-blue/10 p-3.5 text-xs leading-6 text-blue-200">
-                  این پنل هنوز هیچ کلید عبوری ندارد. با وارد کردن کد راه‌اندازی
-                  یک‌بارمصرف سرور، اولین کلید عبور بیومتریک/سخت‌افزاری خود را ثبت
-                  کنید؛ پس از آن ثبت‌نام اولیه به‌طور خودکار قفل می‌شود.
+                  این پنل هنوز کلید عبوری ندارد. چون متغیر{" "}
+                  <code className="font-mono">ADMIN_PASSKEY_SETUP_SECRET</code> در
+                  سرور تنظیم شده است، برای این نوبت اول آن را وارد کنید (یا برای
+                  راه‌اندازی تک‌کلیک بدون هیچ کدی، آن متغیر را از Render حذف کنید).
                 </div>
 
                 <div>

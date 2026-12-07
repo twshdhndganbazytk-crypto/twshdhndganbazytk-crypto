@@ -37,6 +37,8 @@ export interface AdminLoginStatus {
   hasEnrolledPasskey: boolean;
   hasActiveAdmin: boolean;
   hasBootstrapSecret: boolean;
+  migrationRequired: boolean;
+  schemaErrorCode?: string;
 }
 
 const VALID_ADMIN_ROLES = new Set(["support_admin", "super_admin"]);
@@ -253,14 +255,28 @@ export async function inspectAdminLoginStatusWithClient(
       hasEnrolledPasskey: false,
       hasActiveAdmin: false,
       hasBootstrapSecret,
+      migrationRequired: false,
     };
   }
 
-  const { data: activeAdmins } = await supabaseAdmin
+  const { data: activeAdmins, error: adminErr } = await supabaseAdmin
     .from("admin_users")
     .select("user_id")
     .eq("is_active", true)
     .in("role", ["support_admin", "super_admin"]);
+
+  if (adminErr) {
+    const code = String((adminErr as { code?: string }).code ?? "");
+    const missing = code === "PGRST205" || code === "42P01";
+    return {
+      isConfigured: true,
+      hasEnrolledPasskey: false,
+      hasActiveAdmin: false,
+      hasBootstrapSecret,
+      migrationRequired: missing,
+      schemaErrorCode: code || undefined,
+    };
+  }
 
   const activeAdminIds = (activeAdmins ?? []).map((a) => String(a.user_id));
   if (activeAdminIds.length === 0) {
@@ -269,19 +285,35 @@ export async function inspectAdminLoginStatusWithClient(
       hasEnrolledPasskey: false,
       hasActiveAdmin: false,
       hasBootstrapSecret,
+      migrationRequired: false,
     };
   }
 
-  const { count: passkeyCount } = await supabaseAdmin
+  // Use regular GET select instead of head:true so postgrest-js preserves 404/PGRST205 errors
+  const { data: passkeys, error: pkErr } = await supabaseAdmin
     .from("admin_passkeys")
-    .select("id", { count: "exact", head: true })
-    .in("user_id", activeAdminIds);
+    .select("id")
+    .in("user_id", activeAdminIds)
+    .limit(1);
+
+  if (pkErr) {
+    const code = String((pkErr as { code?: string }).code ?? "");
+    return {
+      isConfigured: true,
+      hasEnrolledPasskey: false,
+      hasActiveAdmin: true,
+      hasBootstrapSecret,
+      migrationRequired: true,
+      schemaErrorCode: code || "DB_ERROR",
+    };
+  }
 
   return {
     isConfigured: true,
-    hasEnrolledPasskey: (passkeyCount ?? 0) > 0,
+    hasEnrolledPasskey: (passkeys?.length ?? 0) > 0,
     hasActiveAdmin: true,
     hasBootstrapSecret,
+    migrationRequired: false,
   };
 }
 

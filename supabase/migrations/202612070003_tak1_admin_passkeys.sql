@@ -70,3 +70,5 @@ CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires_at
 ALTER TABLE public.admin_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.admin_sessions FORCE ROW LEVEL SECURITY;
 -- Zero RLS policies: accessible ONLY via service_role on the Next.js server.
+
+NOTIFY pgrst, 'reload schema';

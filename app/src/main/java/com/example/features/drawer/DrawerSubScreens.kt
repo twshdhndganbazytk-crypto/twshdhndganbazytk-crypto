@@ -222,7 +222,7 @@ fun SettingsScreen(
                 item {
                     SettingsSectionCard(
                         title = "پشتیبانی",
-                        subtitle = "ثبت مشکل و گفتگوی مستقیم با بخش پشتیبانی همراه تک۱",
+                        subtitle = "ارتباط از طریق ایمیل و ایتا با تیم پشتیبانی همراه تک۱",
                         icon = Icons.Filled.SupportAgent,
                         iconBrush = Brush.linearGradient(
                             listOf(Tak1GoldAccent, Tak1BlueAccent)
@@ -252,7 +252,7 @@ fun SettingsScreen(
                                 color = DarkSurfaceElevated
                             ) {
                                 Text(
-                                    text = "گفتگوی پشتیبانی",
+                                    text = "ارتباط با ما",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = TextSecondary,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)

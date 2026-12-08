@@ -17,9 +17,9 @@ interface Tak1LocalSealStrategy {
 }
 
 /**
- * Hardware/Keystore-backed AES-256-GCM protector for local license strings (`phone`, `signedCode`).
+ * Hardware/Keystore-backed AES-256-GCM protector for local license strings (`phone`, `activationCode`).
  * Even if storage is inspected or copied across devices, Android Keystore keys stay bound to the device
- * and `Tak1ActivationRepository` additionally re-verifies the ECDSA P-256 signature on every read.
+ * and `Tak1ActivationRepository` additionally re-verifies the stored code via `Tak1ActivationVerifier` on every read.
  */
 class AndroidKeystoreLicenseProtector : Tak1LocalSealStrategy {
 

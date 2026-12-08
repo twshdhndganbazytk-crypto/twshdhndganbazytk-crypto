@@ -13,6 +13,7 @@ import com.example.domain.OfflineAssistantEngine
 import com.example.domain.activation.Tak1ActivationVerifier
 import com.example.domain.activation.Tak1BillingGateway
 import com.example.domain.activation.UnconfiguredTak1BillingGateway
+import com.example.domain.activation.MyketTak1BillingGateway
 import com.example.domain.assistant.AIAvailabilityManager
 import com.example.domain.assistant.AIEngine
 import com.example.domain.assistant.AIProvider
@@ -76,13 +77,26 @@ class PlanYarApplication : Application() {
     val offlineAssistantEngine: OfflineAssistantEngine by lazy { OfflineAssistantEngine(repository, reminderScheduler) }
 
     val activationVerifier: Tak1ActivationVerifier by lazy { Tak1ActivationVerifier() }
-    val billingGateway: Tak1BillingGateway by lazy { UnconfiguredTak1BillingGateway() }
+    val billingGateway: Tak1BillingGateway by lazy {
+        if (MyketTak1BillingGateway.isConfigured()) {
+            MyketTak1BillingGateway(
+                context = this,
+                activityProvider = { currentResumedActivity }
+            )
+        } else {
+            UnconfiguredTak1BillingGateway()
+        }
+    }
     val activationRepository: Tak1ActivationRepository by lazy {
         Tak1ActivationRepository(
             context = this,
             verifier = activationVerifier
         )
     }
+
+    @Volatile
+    var currentResumedActivity: android.app.Activity? = null
+        private set
 
     @Volatile
     var cachedPreferences: UserPreferences = UserPreferences()
@@ -250,6 +264,15 @@ class PlanYarApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         NotificationHelper.createNotificationChannel(this)
+        registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: android.app.Activity) { currentResumedActivity = activity }
+            override fun onActivityPaused(activity: android.app.Activity) { if (currentResumedActivity == activity) currentResumedActivity = null }
+            override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
+            override fun onActivityStarted(activity: android.app.Activity) {}
+            override fun onActivityStopped(activity: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) {}
+            override fun onActivityDestroyed(activity: android.app.Activity) {}
+        })
         appScope.launch {
             repository.ensureDefaultCategories()
             conversationHistoryRepository.ensureDefaultConversation()

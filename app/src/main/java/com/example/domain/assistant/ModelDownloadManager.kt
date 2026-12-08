@@ -104,8 +104,12 @@ class ModelDownloadManager(
     private val diskSpaceBufferBytes: Long = DEFAULT_DISK_BUFFER_BYTES,
     private val storageSpaceProvider: (() -> Long)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val debugLoggingEnabled: Boolean = BuildConfig.DEBUG
+    private val debugLoggingEnabled: Boolean = BuildConfig.DEBUG,
+    private val configuredTokenProvider: () -> String? = { defaultConfiguredHfToken() }
 ) {
+
+    val isPreconfiguredTokenAvailable: Boolean
+        get() = configuredTokenProvider()?.trim()?.isNotEmpty() == true
 
     companion object {
         private const val TAG = "ModelDownloadManager"
@@ -155,6 +159,18 @@ class ModelDownloadManager(
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .dns(ipv4PreferredDns)
             .build()
+
+        fun defaultConfiguredHfToken(): String? {
+            val candidate = runCatching { BuildConfig.HF_TOKEN }.getOrDefault("").trim()
+            if (candidate.isEmpty()) return null
+            val lower = candidate.lowercase()
+            if (lower == "unconfigured" || lower == "none" || lower == "replace_me" || lower == "hf_token_default_value") {
+                return null
+            }
+            return candidate
+        }
+
+        fun isPreconfiguredTokenConfigured(): Boolean = defaultConfiguredHfToken() != null
     }
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -282,6 +298,12 @@ class ModelDownloadManager(
             }
 
             val tokenInMemoryOnly = optionalBearerToken?.trim()?.takeIf { it.isNotEmpty() }
+                ?: configuredTokenProvider()?.trim()?.takeIf { it.isNotEmpty() }
+            if (tokenInMemoryOnly == null) {
+                runCatching {
+                    Log.w(TAG, "HF_TOKEN is not configured in project settings; attempting anonymous HTTPS model download.")
+                }
+            }
             val rawFreeSpace = queryAvailableBytes()
             val displayFreeSpace = rawFreeSpace.coerceAtLeast(0L)
             val existingPartLenBeforeConnect = partFile.takeIf { it.exists() && it.isFile }?.length() ?: 0L
@@ -426,9 +448,9 @@ class ModelDownloadManager(
                                 detail = "Auth/License rejected (HTTP $code). $redirectInfo"
                             )
                             val userMsg = if (code == 403) {
-                                "دسترسی به مدل نیازمند پذیرش مجوز در Hugging Face یا توکن معتبر است (کد ۴۰۳)."
+                                "دسترسی به مدل نیازمند پذیرش مجوز در مخزن Hugging Face یا توکن معتبر در تنظیمات پروژه است (کد ۴۰۳)."
                             } else {
-                                "احراز هویت برای دسترسی به فایل مدل لازم است (کد ۴۰۱). در صورت نیاز توکن موقت Hugging Face را وارد کنید."
+                                "احراز هویت برای دسترسی به فایل مدل لازم است (کد ۴۰۱). لطفاً توکن خواندنی مخزن را در تنظیمات امنیتی پروژه ثبت کنید."
                             }
                             val failed = ModelDownloadSnapshot(
                                 status = OfflineAiSetupStatus.FAILED,

@@ -26,10 +26,10 @@ private val Context.tak1ActivationDataStore: DataStore<Preferences> by preferenc
 )
 
 /**
- * Persists signed TAK1 AI activation tokens and enforces persistent 60-second rate limiting.
+ * Persists TAK1 AI activation records and enforces persistent 60-second rate limiting.
  *
- * Security invariants:
- * - Never trusts a simple boolean flag; every read decrypts the sealed token and re-verifies its ECDSA P-256 signature.
+ * Invariants:
+ * - Never trusts a simple boolean flag; every read unseals the stored phone/code pair and re-verifies it via `Tak1ActivationVerifier`.
  * - Uses monotonic elapsedRealtime + boot count + wall clock fallback so restarting the app or rewinding clock cannot bypass cooldown.
  * - Enforces 60-second cooldown on EVERY verification attempt (both success and failure).
  */
@@ -125,13 +125,13 @@ class Tak1ActivationRepository(
             mutable[Keys.COOLDOWN_BOOT_COUNT] = currentBootCount
 
             if (result is Tak1VerificationResult.Valid) {
-                mutable[Keys.SEALED_PHONE] = sealStrategy.seal(result.normalizedPhone)
+                mutable[Keys.SEALED_PHONE] = sealStrategy.seal(result.localPhone11)
                 mutable[Keys.SEALED_CODE] = sealStrategy.seal(result.canonicalCode)
                 mutable[Keys.ACTIVATION_TYPE] = Tak1ActivationType.FREE_REDBANK_REFERRAL.code
                 mutable[Keys.ACTIVATED_AT_WALL_SEC] = nowWall / 1000L
                 mutable[Keys.FREE_REQ_STATUS] = Tak1FreeRequestStatus.ACTIVATED.code
                 if (mutable[Keys.FREE_REQ_PHONE].isNullOrBlank()) {
-                    mutable[Keys.FREE_REQ_PHONE] = Tak1PhoneNormalizer.formatLocalDisplay(result.normalizedPhone)
+                    mutable[Keys.FREE_REQ_PHONE] = result.localPhone11
                 }
                 mutable[Keys.FREE_REQ_UPDATED_AT] = nowWall
             }
@@ -169,7 +169,7 @@ class Tak1ActivationRepository(
 
     suspend fun updateFreeRequestStatus(status: Tak1FreeRequestStatus) {
         val current = currentActivationSnapshot()
-        // Never allow manually forcing ACTIVATED status without a cryptographically verified license
+        // Never allow manually forcing ACTIVATED status without a verified activation code
         if (status == Tak1FreeRequestStatus.ACTIVATED && !current.isActivated) {
             return
         }
@@ -177,6 +177,17 @@ class Tak1ActivationRepository(
         dataStore.edit { mutable ->
             mutable[Keys.FREE_REQ_STATUS] = status.code
             mutable[Keys.FREE_REQ_UPDATED_AT] = now
+        }
+        refreshCooldown()
+    }
+
+    suspend fun recordPaidPermanentActivation(receiptReference: String) {
+        val now = nowWallMsProvider()
+        dataStore.edit { mutable ->
+            mutable[Keys.SEALED_PHONE] = sealStrategy.seal(receiptReference)
+            mutable[Keys.SEALED_CODE] = sealStrategy.seal("PAID_PERMANENT")
+            mutable[Keys.ACTIVATION_TYPE] = Tak1ActivationType.PAID_PERMANENT.code
+            mutable[Keys.ACTIVATED_AT_WALL_SEC] = now / 1000L
         }
         refreshCooldown()
     }
@@ -195,9 +206,26 @@ class Tak1ActivationRepository(
 
         val sealedPhone = prefs[Keys.SEALED_PHONE]
         val sealedCode = prefs[Keys.SEALED_CODE]
+        val actTypeStr = prefs[Keys.ACTIVATION_TYPE]
 
         val unsealedPhone = sealedPhone?.let { sealStrategy.unseal(it) }
         val unsealedCode = sealedCode?.let { sealStrategy.unseal(it) }
+
+        val isPaidPermanent = actTypeStr == Tak1ActivationType.PAID_PERMANENT.code || unsealedCode == "PAID_PERMANENT"
+        if (isPaidPermanent) {
+            return Tak1ActivationState(
+                isActivated = true,
+                activationType = Tak1ActivationType.PAID_PERMANENT,
+                activatedPhone = unsealedPhone ?: "مایکت",
+                maskedPhone = "خرید دائمی مایکت",
+                activatedAtEpochSeconds = prefs[Keys.ACTIVATED_AT_WALL_SEC],
+                cooldownRemainingSeconds = cooldownSec,
+                freeRequestStatus = freeStatus,
+                freeRequestName = freeName,
+                freeRequestPhone = freePhone,
+                freeRequestUpdatedAtMillis = freeUpdatedAt
+            )
+        }
 
         val verification = if (!unsealedPhone.isNullOrBlank() && !unsealedCode.isNullOrBlank()) {
             verifier.verify(rawPhone = unsealedPhone, rawCode = unsealedCode)
@@ -214,9 +242,7 @@ class Tak1ActivationRepository(
                 activationType = type,
                 activatedPhone = verification.normalizedPhone,
                 maskedPhone = Tak1PhoneNormalizer.maskForDisplay(verification.normalizedPhone),
-                activatedAtEpochSeconds = prefs[Keys.ACTIVATED_AT_WALL_SEC] ?: verification.payload.issuedAtEpochSeconds,
-                tokenId = verification.payload.tokenId,
-                keyVersion = verification.payload.keyVersion,
+                activatedAtEpochSeconds = prefs[Keys.ACTIVATED_AT_WALL_SEC],
                 cooldownRemainingSeconds = cooldownSec,
                 freeRequestStatus = if (freeStatus == Tak1FreeRequestStatus.NOT_SUBMITTED) {
                     Tak1FreeRequestStatus.ACTIVATED

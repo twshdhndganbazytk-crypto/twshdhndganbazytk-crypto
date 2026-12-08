@@ -1,6 +1,14 @@
 package com.example.features.assistant
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -17,33 +25,34 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,19 +61,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.components.ConfirmDeleteDialog
-import com.example.components.FormOutlinedInput
-import com.example.components.SubScreenTopBar
 import com.example.domain.assistant.ModelDownloadManager
 import com.example.domain.assistant.ModelDownloadSnapshot
 import com.example.domain.assistant.OfflineAiSetupStatus
-import com.example.presentation.LocalModelTestResult
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DarkBackground
 import com.example.ui.theme.DarkDivider
@@ -81,31 +89,20 @@ import java.util.Locale
 @Composable
 fun OfflineAiSetupScreen(
     snapshot: ModelDownloadSnapshot,
-    isTestingModel: Boolean,
-    testResult: LocalModelTestResult?,
     onRefreshState: () -> Unit,
-    onStartOrResumeDownload: (String?) -> Unit,
+    onStartOrResumeDownload: () -> Unit,
     onPauseDownload: () -> Unit,
     onCancelDownload: () -> Unit,
     onPrepareEngine: () -> Unit,
     onDeleteModel: () -> Unit,
-    onRunLocalTest: (String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    isTokenConfigured: Boolean = ModelDownloadManager.isPreconfiguredTokenConfigured()
 ) {
     val accent = LocalAccentTheme.current
-    var showTokenInput by remember { mutableStateOf(false) }
-    var inMemoryToken by remember { mutableStateOf("") }
-    var testPrompt by remember { mutableStateOf("سلام! خودت را به فارسی در دو جمله معرفی کن.") }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         onRefreshState()
-    }
-
-    LaunchedEffect(snapshot.requiresAuthToken) {
-        if (snapshot.requiresAuthToken) {
-            showTokenInput = true
-        }
     }
 
     val statusColor = when (snapshot.status) {
@@ -120,23 +117,95 @@ fun OfflineAiSetupScreen(
         OfflineAiSetupStatus.NOT_DOWNLOADED -> TextSecondary
     }
 
+    // Show advisory only while model download/preparation is pending, active, or failed — hide once downloaded/ready.
+    val showVpnGuidance = snapshot.status != OfflineAiSetupStatus.READY &&
+        snapshot.status != OfflineAiSetupStatus.VERIFYING &&
+        !(snapshot.status == OfflineAiSetupStatus.PREPARING && snapshot.progressPercent >= 100)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(DarkBackground)
             .navigationBarsPadding()
-            .imePadding()
+            .imePadding(),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        SubScreenTopBar(
-            title = "راه‌اندازی هوش مصنوعی آفلاین",
-            onBack = onBack
-        )
+        // Modern Header with main title + delicate "آفلاین" subtitle
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accent.pillBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Memory,
+                    contentDescription = null,
+                    tint = accent.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = "هوش مصنوعی همراه تک۱",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("offline_ai_header_title")
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (snapshot.status == OfflineAiSetupStatus.READY) SuccessGreen else accent.primary)
+                    )
+                    Text(
+                        text = "آفلاین",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accent.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("offline_ai_header_subtitle")
+                    )
+                }
+            }
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("subscreen_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "بازگشت",
+                    tint = accent.primary
+                )
+            }
+        }
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .widthIn(max = 600.dp)
                 .testTag("offline_ai_list"),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Model Spec Card
@@ -144,18 +213,19 @@ fun OfflineAiSetupScreen(
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = DarkSurface,
+                    border = BorderStroke(1.dp, DarkDivider.copy(alpha = 0.7f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Filled.Memory,
                                 contentDescription = null,
                                 tint = accent.primary,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -174,7 +244,7 @@ fun OfflineAiSetupScreen(
                         }
 
                         Text(
-                            text = "این مدل رسمی (~۲.۵۹ گیگابایت) فقط یک بار از مخزن Hugging Face در حافظه خصوصی برنامه دانلود می‌شود و پس از نصب، تمامی گفتگوها و اجرای ابزارهای برنامه‌ریزی به‌صورت ۱۰۰٪ آفلاین روی گوشی اجرا می‌شوند.",
+                            text = "این مدل رسمی (~۲.۵۹ گیگابایت) فقط یک بار در حافظه خصوصی برنامه دانلود می‌شود و پس از نصب، تمامی گفتگوها و اجرای ابزارهای برنامه‌ریزی به‌صورت ۱۰۰٪ آفلاین روی گوشی انجام می‌شوند.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -198,12 +268,12 @@ fun OfflineAiSetupScreen(
                 }
             }
 
-            // Live Setup Status & Progress Card
+            // Preparation & Download Status Card
             item {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = DarkSurface,
-                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.4f)),
+                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("offline_ai_status_card")
@@ -212,7 +282,12 @@ fun OfflineAiSetupScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Card Title: آماده‌سازی هوش مصنوعی + Compact Status Chip
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             val icon = when (snapshot.status) {
                                 OfflineAiSetupStatus.READY -> Icons.Filled.CheckCircle
                                 OfflineAiSetupStatus.FAILED -> Icons.Filled.ErrorOutline
@@ -224,33 +299,64 @@ fun OfflineAiSetupScreen(
                                 tint = statusColor,
                                 modifier = Modifier.size(22.dp)
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = snapshot.status.persianTitle,
+                                text = "آماده‌سازی هوش مصنوعی",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = statusColor,
+                                color = TextPrimary,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("offline_ai_status_title")
+                                    .testTag("offline_ai_status_card_title")
                             )
                             if (snapshot.totalBytes > 0L || snapshot.downloadedBytes > 0L) {
                                 Text(
                                     text = "${snapshot.progressPercent}%",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = TextPrimary,
+                                    color = statusColor,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                         }
 
-                        Text(
-                            text = snapshot.statusMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextPrimary
-                        )
+                        // Gently Animated Red VPN Advisory directly under the card title
+                        AnimatedVisibility(
+                            visible = showVpnGuidance,
+                            enter = fadeIn(animationSpec = tween(250)),
+                            exit = fadeOut(animationSpec = tween(250))
+                        ) {
+                            VpnAdvisoryBanner(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("offline_ai_vpn_warning")
+                            )
+                        }
 
-                        if (com.example.BuildConfig.DEBUG &&
+                        // Current Detailed Status Pill + Message
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = statusColor.copy(alpha = 0.12f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = snapshot.status.persianTitle,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = statusColor,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.testTag("offline_ai_status_title")
+                                )
+                                Text(
+                                    text = snapshot.statusMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+
+                        if (BuildConfig.DEBUG &&
                             snapshot.status == OfflineAiSetupStatus.FAILED &&
                             !snapshot.debugDiagnostic.isNullOrBlank()
                         ) {
@@ -326,7 +432,7 @@ fun OfflineAiSetupScreen(
                             )
                         }
 
-                        // Primary Action Buttons
+                        // Primary Action Controls
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             when (snapshot.status) {
                                 OfflineAiSetupStatus.NOT_DOWNLOADED,
@@ -335,9 +441,7 @@ fun OfflineAiSetupScreen(
                                 OfflineAiSetupStatus.CANCELLED,
                                 OfflineAiSetupStatus.FAILED -> {
                                     Button(
-                                        onClick = {
-                                            onStartOrResumeDownload(inMemoryToken.trim().takeIf { it.isNotEmpty() })
-                                        },
+                                        onClick = onStartOrResumeDownload,
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = accent.primary,
                                             contentColor = Color.White
@@ -348,7 +452,11 @@ fun OfflineAiSetupScreen(
                                             .heightIn(min = 48.dp)
                                             .testTag("offline_ai_download_button")
                                     ) {
-                                        Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(
+                                            imageVector = Icons.Filled.CloudDownload,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
                                             text = if (snapshot.canResume) "ادامه دانلود مدل" else "دانلود و نصب مدل آفلاین",
@@ -366,7 +474,12 @@ fun OfflineAiSetupScreen(
                                                 .heightIn(min = 48.dp)
                                                 .testTag("offline_ai_cancel_button")
                                         ) {
-                                            Icon(Icons.Filled.Cancel, contentDescription = null, tint = WarningOrange, modifier = Modifier.size(18.dp))
+                                            Icon(
+                                                imageVector = Icons.Filled.Cancel,
+                                                contentDescription = null,
+                                                tint = WarningOrange,
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text("حذف فایل نیمه‌تمام و شروع مجدد", color = WarningOrange)
                                         }
@@ -388,7 +501,12 @@ fun OfflineAiSetupScreen(
                                                 .heightIn(min = 48.dp)
                                                 .testTag("offline_ai_pause_button")
                                         ) {
-                                            Icon(Icons.Filled.Pause, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
+                                            Icon(
+                                                imageVector = Icons.Filled.Pause,
+                                                contentDescription = null,
+                                                tint = accent.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text("توقف", color = accent.primary)
                                         }
@@ -401,7 +519,12 @@ fun OfflineAiSetupScreen(
                                                 .heightIn(min = 48.dp)
                                                 .testTag("offline_ai_cancel_button")
                                         ) {
-                                            Icon(Icons.Filled.Cancel, contentDescription = null, tint = DangerRed, modifier = Modifier.size(18.dp))
+                                            Icon(
+                                                imageVector = Icons.Filled.Cancel,
+                                                contentDescription = null,
+                                                tint = DangerRed,
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text("لغو", color = DangerRed)
                                         }
@@ -446,7 +569,12 @@ fun OfflineAiSetupScreen(
                                                 .heightIn(min = 48.dp)
                                                 .testTag("offline_ai_prepare_button")
                                         ) {
-                                            Icon(Icons.Filled.Refresh, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
+                                            Icon(
+                                                imageVector = Icons.Filled.Refresh,
+                                                contentDescription = null,
+                                                tint = TextPrimary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text("بررسی موتور", color = TextPrimary)
                                         }
@@ -459,7 +587,12 @@ fun OfflineAiSetupScreen(
                                                 .heightIn(min = 48.dp)
                                                 .testTag("offline_ai_delete_button")
                                         ) {
-                                            Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = DangerRed, modifier = Modifier.size(18.dp))
+                                            Icon(
+                                                imageVector = Icons.Filled.DeleteOutline,
+                                                contentDescription = null,
+                                                tint = DangerRed,
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text("حذف مدل", color = DangerRed)
                                         }
@@ -471,171 +604,61 @@ fun OfflineAiSetupScreen(
                 }
             }
 
-            // Optional Volatile RAM Token Section (never persisted anywhere)
+            // Read-Only Automatic Preconfigured Access Status (No manual input or exposed token)
             item {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = DarkSurface,
-                    modifier = Modifier.fillMaxWidth()
+                    border = BorderStroke(1.dp, DarkDivider.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("offline_ai_auto_token_status")
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        TextButton(
-                            onClick = { showTokenInput = !showTokenInput },
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("offline_ai_token_toggle")
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (isTokenConfigured) SuccessGreen.copy(alpha = 0.14f)
+                                    else accent.pillBg
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Filled.Key, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (showTokenInput) "بستن بخش توکن اختیاری Hugging Face" else "تنظیم توکن اختیاری Hugging Face (در صورت نیاز مخزن)",
-                                color = accent.primary,
-                                modifier = Modifier.weight(1f)
+                            Icon(
+                                imageVector = Icons.Filled.Shield,
+                                contentDescription = null,
+                                tint = if (isTokenConfigured) SuccessGreen else accent.primary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-
-                        AnimatedVisibility(visible = showTokenInput) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = inMemoryToken,
-                                    onValueChange = { inMemoryToken = it },
-                                    label = { Text("توکن اختیاری Hugging Face", color = accent.primary) },
-                                    placeholder = { Text("hf_...", color = TextMuted) },
-                                    singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = accent.primary,
-                                        unfocusedBorderColor = DarkDivider,
-                                        focusedTextColor = TextPrimary,
-                                        unfocusedTextColor = TextPrimary,
-                                        cursorColor = accent.primary
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("offline_ai_token_input")
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Shield,
-                                        contentDescription = null,
-                                        tint = SuccessGreen,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "این توکن فقط در حافظه موقت RAM هنگام دانلود استفاده می‌شود و هرگز روی حافظه یا DataStore ذخیره نمی‌گردد.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TextSecondary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Real On-Device Local Inference Test Card
-            item {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = DarkSurface,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "آزمایش واقعی مدل روی دستگاه",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "پس از نصب مدل، می‌توانید مستقیماً بدون اینترنت استنتاج واقعی موتور LiteRT-LM را بررسی کنید:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-
-                        FormOutlinedInput(
-                            value = testPrompt,
-                            onValueChange = { testPrompt = it },
-                            label = "پرسش آزمایشی به فارسی یا انگلیسی",
-                            singleLine = false,
-                            minLines = 2,
-                            testTag = "offline_ai_test_input"
-                        )
-
-                        Button(
-                            onClick = { onRunLocalTest(testPrompt) },
-                            enabled = !isTestingModel && snapshot.status == OfflineAiSetupStatus.READY,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = accent.primary,
-                                contentColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("offline_ai_test_button")
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            if (isTestingModel) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("در حال اجرای واقعی مدل...")
-                            } else {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("اجرای آزمایشی آفلاین", fontWeight = FontWeight.Bold)
-                            }
-                        }
-
-                        if (testResult != null) {
-                            Surface(
-                                color = if (testResult.isSuccess) SuccessGreen.copy(alpha = 0.14f) else DangerRed.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("offline_ai_test_result")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = if (testResult.isSuccess) {
-                                            "پاسخ واقعی LiteRT-LM (${testResult.backendUsed} • ${testResult.latencyMs}ms)"
-                                        } else {
-                                            "خطای اجرای آزمایشی (${testResult.latencyMs}ms)"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (testResult.isSuccess) SuccessGreen else DangerRed,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = testResult.responseText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextPrimary
-                                    )
-                                    if (com.example.BuildConfig.DEBUG && testResult.diagnosticSummary.isNotBlank()) {
-                                        Text(
-                                            text = testResult.diagnosticSummary,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary,
-                                            modifier = Modifier.testTag("offline_ai_test_diagnostic")
-                                        )
-                                    }
-                                }
-                            }
+                            Text(
+                                text = if (isTokenConfigured) {
+                                    "دسترسی امن مخزن به‌صورت خودکار فعال است"
+                                } else {
+                                    "دانلود خودکار بدون نیاز به تنظیمات دستی"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (isTokenConfigured) {
+                                    "احراز هویت مخزن به‌صورت مخفی و فقط‌خواندنی از پیکربندی برنامه انجام می‌شود."
+                                } else {
+                                    "دسترسی مدل به‌صورت خودکار انجام می‌شود و نیازی به وارد کردن توکن توسط کاربر نیست."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
                         }
                     }
                 }
@@ -648,12 +671,54 @@ fun OfflineAiSetupScreen(
             title = "حذف مدل آفلاین",
             message = "فایل مدل Gemma 4 E2B-it (~۲.۵۹ گیگابایت) از حافظه خصوصی برنامه حذف می‌شود و تا زمان دانلود مجدد، گفتگوی عمومی آفلاین غیرفعال خواهد شد. ادامه می‌دهید؟",
             onConfirm = {
-                inMemoryToken = ""
                 onDeleteModel()
                 showDeleteConfirm = false
             },
             onDismiss = { showDeleteConfirm = false }
         )
+    }
+}
+
+@Composable
+private fun VpnAdvisoryBanner(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "vpn_advisory_pulse")
+    val pulseAlpha by transition.animateFloat(
+        initialValue = 0.62f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1150, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "vpn_pulse_alpha"
+    )
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = DangerRed.copy(alpha = 0.08f + (pulseAlpha * 0.07f)),
+        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.35f + (pulseAlpha * 0.35f))),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.WarningAmber,
+                contentDescription = "هشدار فیلترشکن",
+                tint = DangerRed,
+                modifier = Modifier
+                    .size(18.dp)
+                    .alpha(pulseAlpha)
+            )
+            Text(
+                text = "⚠ برای دانلود مدل، فیلترشکن را روشن کنید.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DangerRed,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 }
 

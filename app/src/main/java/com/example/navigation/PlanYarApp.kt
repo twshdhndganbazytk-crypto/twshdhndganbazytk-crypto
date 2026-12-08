@@ -48,6 +48,7 @@ import com.example.components.PlanYarDrawerSheet
 import com.example.components.QuickCreateBottomSheet
 import com.example.components.ReviewDialog
 import com.example.features.activation.Tak1ActivationScreen
+import com.example.features.activation.Tak1DigitalReceiptScreen
 import com.example.features.activities.ActivitiesScreen
 import com.example.features.activities.ActivityFormScreen
 import com.example.features.assistant.AssistantScreen
@@ -138,8 +139,6 @@ fun PlanYarApp(
     val assistantState by viewModel.assistantUiState.collectAsStateWithLifecycle()
     val supportState by viewModel.supportUiState.collectAsStateWithLifecycle()
     val modelDownloadState by viewModel.modelDownloadState.collectAsStateWithLifecycle()
-    val isTestingLocalModel by viewModel.isTestingLocalModel.collectAsStateWithLifecycle()
-    val localModelTestResult by viewModel.localModelTestResult.collectAsStateWithLifecycle()
     val activationState by viewModel.activationState.collectAsStateWithLifecycle()
     val activationFeedback by viewModel.activationFeedbackMessage.collectAsStateWithLifecycle()
     val isActivationFeedbackError by viewModel.isActivationFeedbackError.collectAsStateWithLifecycle()
@@ -476,6 +475,7 @@ fun PlanYarApp(
                         onRefreshCooldown = { viewModel.refreshActivationCooldown() },
                         onOpenFreeActivationSupport = { navController.navigate(Routes.DRAWER_SUPPORT_FREE_AI) },
                         onOpenSupport = { navController.navigate(Routes.DRAWER_SUPPORT) },
+                        onOpenDigitalReceipt = { navController.navigate(Routes.DIGITAL_RECEIPT) },
                         onBack = { navController.popBackStack() }
                     )
                 } else {
@@ -557,15 +557,12 @@ fun PlanYarApp(
             composable(Routes.OFFLINE_AI_SETUP) {
                 OfflineAiSetupScreen(
                     snapshot = modelDownloadState,
-                    isTestingModel = isTestingLocalModel,
-                    testResult = localModelTestResult,
                     onRefreshState = { viewModel.refreshOfflineModelState() },
-                    onStartOrResumeDownload = { token -> viewModel.startModelDownload(optionalToken = token) },
+                    onStartOrResumeDownload = { viewModel.startModelDownload() },
                     onPauseDownload = { viewModel.pauseModelDownload() },
                     onCancelDownload = { viewModel.cancelModelDownload() },
                     onPrepareEngine = { viewModel.prepareLocalModel() },
                     onDeleteModel = { viewModel.deleteDownloadedModel() },
-                    onRunLocalTest = { prompt -> viewModel.testLocalModelInference(prompt) },
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -601,26 +598,9 @@ fun PlanYarApp(
             }
 
             composable(Routes.SUPPORT) {
-                DisposableEffect(Unit) {
-                    viewModel.setSupportScreenVisible(true)
-                    onDispose {
-                        viewModel.setSupportScreenVisible(false)
-                    }
-                }
-                SupportScreen(
-                    supportState = supportState,
-                    usePersianDigits = state.preferences.usePersianDigits,
-                    onStartConversation = { fullName, phone, problem ->
-                        viewModel.startSupportConversation(fullName, phone, problem)
-                    },
-                    onSendMessage = { viewModel.sendSupportMessage(it) },
-                    onRetryMessage = { viewModel.retrySupportMessage(it) },
-                    onRefreshReplies = { viewModel.refreshSupportReplies() },
-                    onSelectConversation = { viewModel.selectSupportConversation(it) },
-                    onOpenNewForm = { viewModel.openNewSupportConversationForm() },
-                    onResumeChat = { viewModel.resumeLatestSupportConversation() },
-                    onDismissError = { viewModel.dismissSupportError() },
-                    onBack = { navController.popBackStack() }
+                DrawerSupportScreen(
+                    onBack = { navController.popBackStack() },
+                    initialTab = 0
                 )
             }
 
@@ -663,6 +643,14 @@ fun PlanYarApp(
                     onRefreshCooldown = { viewModel.refreshActivationCooldown() },
                     onOpenFreeActivationSupport = { navController.navigate(Routes.DRAWER_SUPPORT_FREE_AI) },
                     onOpenSupport = { navController.navigate(Routes.DRAWER_SUPPORT) },
+                    onOpenDigitalReceipt = { navController.navigate(Routes.DIGITAL_RECEIPT) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(Routes.DIGITAL_RECEIPT) {
+                Tak1DigitalReceiptScreen(
+                    activationState = activationState,
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -743,6 +731,11 @@ fun PlanYarApp(
                                 isAssistantExpanded = false
                                 showAssistantSheet = false
                                 navController.navigate(Routes.DRAWER_SUPPORT)
+                            },
+                            onOpenDigitalReceipt = {
+                                isAssistantExpanded = false
+                                showAssistantSheet = false
+                                navController.navigate(Routes.DIGITAL_RECEIPT)
                             },
                             onBack = {
                                 isAssistantExpanded = false

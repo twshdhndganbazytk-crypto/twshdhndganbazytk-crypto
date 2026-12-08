@@ -1,11 +1,17 @@
 package com.example.features.drawer
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,22 +25,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +54,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -51,25 +63,49 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.components.FormOutlinedInput
 import com.example.components.SubScreenTopBar
 import com.example.data.activation.Tak1ActivationState
 import com.example.data.activation.Tak1FreeRequestStatus
-import com.example.domain.activation.Tak1PhoneNormalizer
 import com.example.features.activation.Tak1RedBankConfig
-import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DarkBackground
 import com.example.ui.theme.DarkDivider
 import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DarkSurfaceElevated
 import com.example.ui.theme.LocalAccentTheme
 import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarningOrange
+import com.example.utilities.PersianTextUtils
 import kotlinx.coroutines.delay
+
+object Tak1ContactConfig {
+    const val SUPPORT_EMAIL = Tak1RedBankConfig.OWNER_EMAIL
+    const val EMAIL_SUBJECT = "درخواست پشتیبانی همراه تک۱"
+    const val EITAA_URL = "https://eitaa.com/Tosedahndeantk1"
+
+    fun buildInitialMessageBody(versionName: String = BuildConfig.VERSION_NAME): String {
+        val persianVersion = PersianTextUtils.toPersianDigits(versionName)
+        return """
+سلام، وقت بخیر
+
+من از کاربران برنامه همراه تک۱ هستم و برای دریافت پشتیبانی پیام می‌دهم.
+
+موضوع درخواست:
+توضیحات:
+
+نسخه برنامه: $persianVersion
+
+با تشکر
+""".trimIndent()
+    }
+}
 
 @Composable
 fun DrawerSupportScreen(
@@ -83,28 +119,25 @@ fun DrawerSupportScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val accent = LocalAccentTheme.current
+
     BackHandler(onBack = onBack)
 
-    var selectedTab by remember(initialTab) { mutableStateOf(initialTab.coerceIn(0, 1)) }
+    var feedbackMessage by remember { mutableStateOf<String?>(null) }
 
-    // Option 1: Report Issue Form State (preserved cleanly)
-    var reportName by remember { mutableStateOf("") }
-    var reportPhone by remember { mutableStateOf("") }
-    var reportProblem by remember { mutableStateOf("") }
-    var reportError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(feedbackMessage) {
+        if (feedbackMessage != null) {
+            delay(2800L)
+            feedbackMessage = null
+        }
+    }
 
-    // Option 2: Free AI Activation Request Form State (strictly manual, never auto-read)
+    // Option 2: Free AI Activation Request Form State (preserved when initialTab == 1)
     var unlockName by remember { mutableStateOf("") }
     var unlockPhone by remember { mutableStateOf("") }
     var unlockError by remember { mutableStateOf<String?>(null) }
-    var referralCopied by remember { mutableStateOf(false) }
 
-    LaunchedEffect(referralCopied) {
-        if (referralCopied) {
-            delay(2000L)
-            referralCopied = false
-        }
-    }
+    val preparedTemplateText = remember { Tak1ContactConfig.buildInitialMessageBody() }
+    var editableMessageText by remember { mutableStateOf(preparedTemplateText) }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Column(
@@ -115,417 +148,128 @@ fun DrawerSupportScreen(
                 .imePadding()
                 .testTag("drawer_support_screen")
         ) {
-            SubScreenTopBar(title = "پشتیبانی همراه تک۱", onBack = onBack)
+            SubScreenTopBar(
+                title = if (initialTab == 1) "درخواست فعال‌سازی رایگان هوش مصنوعی" else "ارتباط با ما",
+                onBack = onBack
+            )
 
-            // Tabs Toggle Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            // Feedback Banner (e.g. copied to clipboard)
+            AnimatedVisibility(
+                visible = feedbackMessage != null,
+                enter = fadeIn(),
+                exit = fadeOut()
             ) {
-                SupportTabButton(
-                    title = "ثبت مشکل",
-                    icon = Icons.Filled.BugReport,
-                    isSelected = selectedTab == 0,
-                    accentColor = accent.primary,
-                    onClick = { selectedTab = 0 },
-                    modifier = Modifier.weight(1f).testTag("tab_report_issue")
-                )
-                SupportTabButton(
-                    title = "فعال‌سازی رایگان هوش مصنوعی",
-                    icon = Icons.Filled.LockOpen,
-                    isSelected = selectedTab == 1,
-                    accentColor = accent.primary,
-                    onClick = { selectedTab = 1 },
-                    modifier = Modifier.weight(1f).testTag("tab_free_ai_unlock")
-                )
+                feedbackMessage?.let { msg ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SuccessGreen.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .testTag("contact_feedback_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = SuccessGreen,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SuccessGreen,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
             }
 
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    .weight(1f)
+                    .testTag("contact_lazy_column"),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                if (selectedTab == 0) {
-                    // Option 1: Report Issue Form
+                if (initialTab == 1) {
+                    // Backward-compatible free activation request form (when navigated via initialTab = 1)
                     item {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = DarkSurface,
-                            border = BorderStroke(1.dp, DarkDivider),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                Text(
-                                    text = "گزارش مشکل یا خطای برنامه",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "لطفاً اطلاعات زیر را به‌صورت دستی وارد کنید تا ایمیل گزارش مشکل آماده شود.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
-                                )
-
-                                FormOutlinedInput(
-                                    value = reportName,
-                                    onValueChange = { reportName = it },
-                                    label = "نام و نام خانوادگی",
-                                    testTag = "report_name_input"
-                                )
-
-                                FormOutlinedInput(
-                                    value = reportPhone,
-                                    onValueChange = { reportPhone = it },
-                                    label = "شماره تماس",
-                                    testTag = "report_phone_input"
-                                )
-
-                                FormOutlinedInput(
-                                    value = reportProblem,
-                                    onValueChange = { reportProblem = it },
-                                    label = "شرح مشکل (چندخطی)",
-                                    singleLine = false,
-                                    minLines = 4,
-                                    testTag = "report_problem_input"
-                                )
-
-                                if (reportError != null) {
-                                    Text(
-                                        text = reportError!!,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = DangerRed
-                                    )
+                        FreeAiRequestSection(
+                            activationState = activationState,
+                            unlockName = unlockName,
+                            unlockPhone = unlockPhone,
+                            unlockError = unlockError,
+                            accentColor = accent.primary,
+                            onNameChange = { unlockName = it },
+                            onPhoneChange = { unlockPhone = it },
+                            onSubmit = {
+                                if (unlockName.isBlank() || unlockPhone.isBlank()) {
+                                    unlockError = "لطفاً نام و شماره موبایل را وارد نمایید."
+                                } else {
+                                    unlockError = null
+                                    onRecordFreeRequestPrepared(unlockName.trim(), unlockPhone.trim())
+                                    feedbackMessage = "درخواست شما با موفقیت ثبت شد."
                                 }
-
-                                Button(
-                                    onClick = {
-                                        if (reportName.isBlank() || reportPhone.isBlank() || reportProblem.isBlank()) {
-                                            reportError = "لطفاً تمامی فیلدها را پر کنید."
-                                        } else {
-                                            reportError = null
-                                            val subject = Uri.encode("گزارش مشکل کاربر همراه تک۱")
-                                            val body = Uri.encode(
-                                                "نام و نام خانوادگی: ${reportName.trim()}\n" +
-                                                    "شماره تماس: ${reportPhone.trim()}\n\n" +
-                                                    "شرح مشکل:\n${reportProblem.trim()}"
-                                            )
-                                            val intent = Intent(Intent.ACTION_SENDTO).apply {
-                                                data = Uri.parse("mailto:${Tak1RedBankConfig.OWNER_EMAIL}?subject=$subject&body=$body")
-                                            }
-                                            try {
-                                                context.startActivity(intent)
-                                            } catch (_: Exception) {
-                                                reportError = "برنامه ایمیلی روی دستگاه یافت نشد."
-                                            }
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = accent.primary,
-                                        contentColor = Color.White
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(52.dp)
-                                        .testTag("report_submit_button")
-                                ) {
-                                    Text("ارسال", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
-                                }
-                            }
-                        }
+                            },
+                            onOpenActivationScreen = onOpenActivationScreen
+                        )
                     }
                 } else {
-                    // Option 2: Free AI Activation via RedBank Referral (Honest Status + Manual Form)
+                    // Method 1: Email Card
                     item {
-                        val isWaitingOrBeyond = activationState.freeRequestStatus != Tak1FreeRequestStatus.NOT_SUBMITTED
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (activationState.isActivated) {
-                                SuccessGreen.copy(alpha = 0.14f)
-                            } else if (isWaitingOrBeyond) {
-                                WarningOrange.copy(alpha = 0.12f)
-                            } else {
-                                DarkSurfaceElevated
+                        EmailContactCard(
+                            supportEmail = Tak1ContactConfig.SUPPORT_EMAIL,
+                            emailSubject = Tak1ContactConfig.EMAIL_SUBJECT,
+                            messageBody = editableMessageText,
+                            onMessageChange = { editableMessageText = it },
+                            accentPrimary = accent.primary,
+                            onCopyEmail = {
+                                clipboard.setText(AnnotatedString(Tak1ContactConfig.SUPPORT_EMAIL))
+                                feedbackMessage = "آدرس ایمیل پشتیبانی در کلیپ‌بورد کپی شد ✓"
                             },
-                            border = BorderStroke(
-                                1.dp,
-                                if (activationState.isActivated) SuccessGreen.copy(alpha = 0.5f) else DarkDivider
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("free_request_status_card")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "وضعیت فعلی درخواست رایگان: ${activationState.freeRequestStatus.persianLabel}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (activationState.isActivated) SuccessGreen else TextPrimary,
-                                    fontWeight = FontWeight.Bold
+                            onOpenEmail = {
+                                val success = launchEmailApp(
+                                    context = context,
+                                    email = Tak1ContactConfig.SUPPORT_EMAIL,
+                                    subject = Tak1ContactConfig.EMAIL_SUBJECT,
+                                    body = editableMessageText
                                 )
-                                if (activationState.freeRequestStatus == Tak1FreeRequestStatus.EMAIL_READY) {
-                                    Text(
-                                        text = "اگر ایمیل را در برنامه ایمیل خود ارسال کرده‌اید، برای به‌روزرسانی وضعیت روی دکمه زیر بزنید:",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary
-                                    )
-                                    OutlinedButton(
-                                        onClick = { onUpdateFreeRequestStatus(Tak1FreeRequestStatus.WAITING_OWNER_REVIEW) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("confirm_email_sent_button")
-                                    ) {
-                                        Text("ایمیل را ارسال کردم (منتظر بررسی مالک)", color = accent.primary)
-                                    }
-                                }
-                                if (activationState.freeRequestStatus == Tak1FreeRequestStatus.WAITING_OWNER_REVIEW) {
-                                    Text(
-                                        text = "پس از دریافت کد فعال‌سازی از مالک TAK1، وضعیت را ثبت کرده و کد را وارد نمایید.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        OutlinedButton(
-                                            onClick = { onUpdateFreeRequestStatus(Tak1FreeRequestStatus.CODE_RECEIVED) },
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                                .testTag("mark_code_received_button")
-                                        ) {
-                                            Text("کد را دریافت کردم", color = accent.primary, maxLines = 1)
-                                        }
-                                        Button(
-                                            onClick = onOpenActivationScreen,
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = accent.primary,
-                                                contentColor = Color.White
-                                            ),
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                                .testTag("go_to_enter_code_button")
-                                        ) {
-                                            Text("وارد کردن کد", maxLines = 1)
-                                        }
-                                    }
-                                }
-                                if (activationState.freeRequestStatus == Tak1FreeRequestStatus.CODE_RECEIVED ||
-                                    activationState.freeRequestStatus == Tak1FreeRequestStatus.APPROVED
-                                ) {
-                                    Button(
-                                        onClick = onOpenActivationScreen,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = accent.primary,
-                                            contentColor = Color.White
-                                        ),
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("go_to_enter_code_button")
-                                    ) {
-                                        Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("ورود به صفحه وارد کردن کد فعال‌سازی")
-                                    }
+                                if (!success) {
+                                    clipboard.setText(AnnotatedString(editableMessageText))
+                                    feedbackMessage = "برنامه ایمیلی یافت نشد؛ متن پیام در کلیپ‌بورد کپی شد."
                                 }
                             }
-                        }
+                        )
                     }
 
+                    // Method 2: Eitaa Card
                     item {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = DarkSurface,
-                            border = BorderStroke(1.dp, DarkDivider),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Text(
-                                    text = "درخواست فعال‌سازی رایگان هوش مصنوعی TAK1",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "مراحل ردبانک: ابتدا ردبانک را از ${Tak1RedBankConfig.DOWNLOAD_URL} دانلود و با کد معرف ${Tak1RedBankConfig.REFERRAL_CODE} ثبت‌نام کنید، سپس نام و شماره موبایل ثبت‌نام‌شده را دستی وارد نمایید.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
-                                )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            runCatching {
-                                                context.startActivity(
-                                                    Intent(Intent.ACTION_VIEW, Uri.parse(Tak1RedBankConfig.DOWNLOAD_URL))
-                                                )
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("support_redbank_download_button")
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "دانلود ردبانک", modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("دانلود ردبانک", maxLines = 1)
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            clipboard.setText(AnnotatedString(Tak1RedBankConfig.REFERRAL_CODE))
-                                            referralCopied = true
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("support_copy_referral_button")
-                                    ) {
-                                        Icon(Icons.Filled.ContentCopy, contentDescription = "کپی کد معرف i2977", modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            if (referralCopied) "کپی شد!" else "معرف: ${Tak1RedBankConfig.REFERRAL_CODE}",
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-
-                                Text(
-                                    text = "لطفاً نام و شماره موبایلی را وارد کنید که با آن در برنامه ردبانک ثبت‌نام کرده‌اید.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = accent.primary,
-                                    fontWeight = FontWeight.Medium
-                                )
-
-                                FormOutlinedInput(
-                                    value = unlockName,
-                                    onValueChange = { unlockName = it },
-                                    label = "نام و نام خانوادگی",
-                                    testTag = "unlock_name_input"
-                                )
-
-                                FormOutlinedInput(
-                                    value = unlockPhone,
-                                    onValueChange = { unlockPhone = it },
-                                    label = "شماره موبایل ثبت‌نام‌شده در ردبانک",
-                                    placeholder = "09123456789",
-                                    testTag = "unlock_phone_input"
-                                )
-
-                                // Live summary preview before preparing email
-                                if (unlockName.isNotBlank() || unlockPhone.isNotBlank()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = DarkSurfaceElevated,
-                                        border = BorderStroke(1.dp, DarkDivider),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Text("پیش‌نمایش درخواست:", style = MaterialTheme.typography.labelMedium, color = accent.primary)
-                                            Text("نام: ${unlockName.trim()}", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-                                            Text("شماره ردبانک: ${unlockPhone.trim()}", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-                                            Text("کد معرف: ${Tak1RedBankConfig.REFERRAL_CODE}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                                        }
-                                    }
-                                }
-
-                                if (unlockError != null) {
-                                    Text(
-                                        text = unlockError!!,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = DangerRed
-                                    )
-                                }
-
-                                Button(
-                                    onClick = {
-                                        val cleanName = unlockName.trim()
-                                        val normalizedPhone = Tak1PhoneNormalizer.normalize(unlockPhone)
-                                        if (cleanName.isEmpty() || unlockPhone.isBlank()) {
-                                            unlockError = "لطفاً نام و شماره موبایل را کامل وارد کنید."
-                                        } else if (normalizedPhone == null) {
-                                            unlockError = "شماره موبایل واردشده معتبر نیست (مثال: 09123456789)."
-                                        } else {
-                                            unlockError = null
-                                            val displayPhone = Tak1PhoneNormalizer.formatLocalDisplay(normalizedPhone)
-                                            onRecordFreeRequestPrepared(cleanName, displayPhone)
-
-                                            val subject = Uri.encode("درخواست فعال‌سازی رایگان هوش مصنوعی TAK1")
-                                            val body = Uri.encode(
-                                                "سلام، درخواست فعال‌سازی رایگان هوش مصنوعی در برنامه همراه تک۱ / TAK1 را دارم.\n\n" +
-                                                    "نام و نام خانوادگی: $cleanName\n" +
-                                                    "شماره موبایل ثبت‌نام‌شده در ردبانک: $displayPhone\n" +
-                                                    "کد معرف استفاده‌شده: ${Tak1RedBankConfig.REFERRAL_CODE}\n\n" +
-                                                    "لطفاً ثبت‌نام من را بررسی و کد فعال‌سازی اختصاصی را ارسال فرمایید."
-                                            )
-                                            val intent = Intent(Intent.ACTION_SENDTO).apply {
-                                                data = Uri.parse("mailto:${Tak1RedBankConfig.OWNER_EMAIL}?subject=$subject&body=$body")
-                                            }
-                                            try {
-                                                context.startActivity(intent)
-                                            } catch (_: Exception) {
-                                                unlockError = "برنامه ایمیلی روی دستگاه یافت نشد. می‌توانید دستی به ${Tak1RedBankConfig.OWNER_EMAIL} ایمیل ارسال کنید."
-                                            }
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = accent.primary,
-                                        contentColor = Color.White
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(52.dp)
-                                        .testTag("unlock_submit_button")
-                                ) {
-                                    Text("ارسال درخواست", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
-                                }
-
-                                TextButton(
-                                    onClick = onOpenActivationScreen,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("support_open_activation_button")
-                                ) {
-                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("کد فعال‌سازی دارم (ورود به صفحه فعال‌سازی)", color = accent.primary)
-                                }
+                        EitaaContactCard(
+                            destinationUrl = Tak1ContactConfig.EITAA_URL,
+                            messageBody = editableMessageText,
+                            accentPrimary = accent.primary,
+                            accentSecondary = accent.secondary,
+                            onCopyText = {
+                                clipboard.setText(AnnotatedString(editableMessageText))
+                                feedbackMessage = "متن پیام در کلیپ‌بورد کپی شد ✓"
+                            },
+                            onOpenEitaa = {
+                                clipboard.setText(AnnotatedString(editableMessageText))
+                                feedbackMessage = "متن کپی شد؛ در حال انتقال به پیام‌رسان ایتا..."
+                                launchUrl(context, Tak1ContactConfig.EITAA_URL)
+                            },
+                            onShareMessage = {
+                                shareTextViaAndroid(context, editableMessageText)
                             }
-                        }
+                        )
                     }
                 }
             }
@@ -534,42 +278,513 @@ fun DrawerSupportScreen(
 }
 
 @Composable
-private fun SupportTabButton(
-    title: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    isSelected: Boolean,
-    accentColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun EmailContactCard(
+    supportEmail: String,
+    emailSubject: String,
+    messageBody: String,
+    onMessageChange: (String) -> Unit,
+    accentPrimary: Color,
+    onCopyEmail: () -> Unit,
+    onOpenEmail: () -> Unit
 ) {
     Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = if (isSelected) accentColor.copy(alpha = 0.18f) else DarkSurfaceElevated,
-        border = BorderStroke(1.dp, if (isSelected) accentColor else DarkDivider),
-        modifier = modifier.height(64.dp)
+        shape = RoundedCornerShape(22.dp),
+        color = DarkSurface,
+        border = BorderStroke(1.dp, DarkDivider),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onOpenEmail)
+            .testTag("contact_email_card")
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (isSelected) accentColor else TextSecondary,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (isSelected) TextPrimary else TextSecondary,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                maxLines = 2
-            )
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accentPrimary.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Email,
+                        contentDescription = "ارتباط از طریق ایمیل",
+                        tint = accentPrimary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ارتباط از طریق ایمیل",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "ارسال مستقیم ایمیل به تیم پشتیبانی همراه تک۱",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+            }
+
+            HorizontalDivider(color = DarkDivider, thickness = 1.dp)
+
+            // Support Email Badge Row
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = DarkSurfaceElevated,
+                border = BorderStroke(1.dp, DarkDivider),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "آدرس ایمیل پشتیبانی:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                        Text(
+                            text = supportEmail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onCopyEmail,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, DarkDivider),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(36.dp).testTag("copy_email_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = "کپی آدرس ایمیل",
+                            tint = accentPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("کپی ایمیل", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                    }
+                }
+            }
+
+            // Subject Info Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "موضوع ایمیل:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondary
+                )
+                Text(
+                    text = emailSubject,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            // Message Body Preview
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = DarkSurfaceElevated,
+                border = BorderStroke(1.dp, DarkDivider),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "پیش‌نویس پیام:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                    Text(
+                        text = messageBody,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            // Action Button
+            Button(
+                onClick = onOpenEmail,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accentPrimary,
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("open_email_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Email,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "باز کردن برنامه ایمیل",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun EitaaContactCard(
+    destinationUrl: String,
+    messageBody: String,
+    accentPrimary: Color,
+    accentSecondary: Color,
+    onCopyText: () -> Unit,
+    onOpenEitaa: () -> Unit,
+    onShareMessage: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = DarkSurface,
+        border = BorderStroke(1.dp, DarkDivider),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onOpenEitaa)
+            .testTag("contact_eitaa_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accentSecondary.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Chat,
+                        contentDescription = "ارتباط از طریق ایتا",
+                        tint = accentSecondary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ارتباط از طریق ایتا",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "گفتگو با پشتیبانی در پیام‌رسان ایتا یا مرورگر",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+            }
+
+            HorizontalDivider(color = DarkDivider, thickness = 1.dp)
+
+            // Link info
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = DarkSurfaceElevated,
+                border = BorderStroke(1.dp, DarkDivider),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "لینک مقصد پشتیبانی:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                        Text(
+                            text = destinationUrl,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onCopyText,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, DarkDivider),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(36.dp).testTag("copy_eitaa_text_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = "کپی متن پیام",
+                            tint = accentSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("کپی متن", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                    }
+                }
+            }
+
+            // Message Body Preview
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = DarkSurfaceElevated,
+                border = BorderStroke(1.dp, DarkDivider),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "متن آماده پیام:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                    Text(
+                        text = messageBody,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            // Action Buttons (Open Eitaa + Share via Android)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onOpenEitaa,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accentPrimary,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("open_eitaa_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "ورود به گفت‌وگوی ایتا",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onShareMessage,
+                    border = BorderStroke(1.dp, DarkDivider),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("share_eitaa_text_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Share,
+                        contentDescription = null,
+                        tint = accentSecondary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "اشتراک‌گذاری متن",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FreeAiRequestSection(
+    activationState: Tak1ActivationState,
+    unlockName: String,
+    unlockPhone: String,
+    unlockError: String?,
+    accentColor: Color,
+    onNameChange: (String) -> Unit,
+    onPhoneChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onOpenActivationScreen: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = DarkSurface,
+        border = BorderStroke(1.dp, DarkDivider),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "ثبت اطلاعات فعال‌سازی رایگان",
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "نام و شماره موبایل ثبت‌نام‌شده در ردبانک را وارد نمایید.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+
+            FormOutlinedInput(
+                value = unlockName,
+                onValueChange = onNameChange,
+                label = "نام و نام خانوادگی",
+                testTag = "unlock_name_input"
+            )
+
+            FormOutlinedInput(
+                value = unlockPhone,
+                onValueChange = onPhoneChange,
+                label = "شماره موبایل",
+                testTag = "unlock_phone_input"
+            )
+
+            if (!unlockError.isNullOrBlank()) {
+                Text(
+                    text = unlockError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
+            Button(
+                onClick = onSubmit,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accentColor,
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("unlock_submit_button")
+            ) {
+                Text("ثبت درخواست", fontWeight = FontWeight.Bold)
+            }
+
+            if (activationState.isActivated) {
+                OutlinedButton(
+                    onClick = onOpenActivationScreen,
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Text("ورود به صفحه اشتراک")
+                }
+            }
+        }
+    }
+}
+
+private fun launchEmailApp(
+    context: Context,
+    email: String,
+    subject: String,
+    body: String
+): Boolean {
+    val mailtoUri = Uri.parse(
+        "mailto:$email" +
+            "?subject=" + Uri.encode(subject) +
+            "&body=" + Uri.encode(body)
+    )
+    val intent = Intent(Intent.ACTION_SENDTO, mailtoUri)
+    return runCatching {
+        context.startActivity(intent)
+        true
+    }.getOrElse {
+        // Fallback with chooser
+        runCatching {
+            val fallback = Intent(Intent.ACTION_SEND).apply {
+                type = "message/rfc822"
+                putExtra(Intent.EXTRA_EMAIL, arrayOf(email))
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                putExtra(Intent.EXTRA_TEXT, body)
+            }
+            context.startActivity(Intent.createChooser(fallback, "ارسال ایمیل پشتیبانی"))
+            true
+        }.getOrDefault(false)
+    }
+}
+
+private fun launchUrl(context: Context, url: String) {
+    runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        context.startActivity(intent)
+    }
+}
+
+private fun shareTextViaAndroid(context: Context, text: String) {
+    runCatching {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, Tak1ContactConfig.EMAIL_SUBJECT)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val chooser = Intent.createChooser(intent, "ارسال پیام پشتیبانی همراه تک۱").apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        context.startActivity(chooser)
     }
 }

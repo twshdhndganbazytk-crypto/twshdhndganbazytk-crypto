@@ -32,8 +32,6 @@ data class Tak1ActivationState(
     val activatedPhone: String? = null,
     val maskedPhone: String? = null,
     val activatedAtEpochSeconds: Long? = null,
-    val tokenId: String? = null,
-    val keyVersion: Int? = null,
     val cooldownRemainingSeconds: Int = 0,
     val freeRequestStatus: Tak1FreeRequestStatus = Tak1FreeRequestStatus.NOT_SUBMITTED,
     val freeRequestName: String = "",

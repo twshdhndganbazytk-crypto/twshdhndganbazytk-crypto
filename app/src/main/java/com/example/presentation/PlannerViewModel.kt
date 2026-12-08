@@ -24,6 +24,7 @@ import com.example.data.activation.Tak1FreeRequestStatus
 import com.example.data.repository.PlannerRepository
 import com.example.domain.activation.Tak1BillingAvailability
 import com.example.domain.activation.Tak1BillingGateway
+import com.example.domain.activation.MyketTak1BillingGateway
 import com.example.domain.activation.Tak1PurchaseOutcome
 import com.example.domain.activation.UnconfiguredTak1BillingGateway
 import com.example.domain.assistant.AiAvailabilitySnapshot
@@ -111,8 +112,6 @@ class PlannerViewModel(
     private val _apiTestResult = MutableStateFlow<com.example.domain.assistant.ConnectionTestResult?>(null)
     private val _isTestingApi = MutableStateFlow(false)
     private val _runtimeSessionToken = MutableStateFlow(initialSessionToken)
-    private val _localModelTestResult = MutableStateFlow<LocalModelTestResult?>(null)
-    private val _isTestingLocalModel = MutableStateFlow(false)
     private var assistantSendJob: Job? = null
 
     private val _supportScreenMode = MutableStateFlow(SupportScreenMode.INITIAL_FORM)
@@ -134,8 +133,6 @@ class PlannerViewModel(
 
     val modelDownloadState: StateFlow<ModelDownloadSnapshot> =
         modelDownloadManager?.state ?: MutableStateFlow(ModelDownloadSnapshot())
-    val localModelTestResult: StateFlow<LocalModelTestResult?> = _localModelTestResult.asStateFlow()
-    val isTestingLocalModel: StateFlow<Boolean> = _isTestingLocalModel.asStateFlow()
 
     private val _feedback = MutableSharedFlow<ActionFeedback>()
     val feedback: SharedFlow<ActionFeedback> = _feedback.asSharedFlow()
@@ -162,6 +159,14 @@ class PlannerViewModel(
         get() = billingGateway.inspectAvailability()
 
     init {
+        viewModelScope.launch {
+            if (billingGateway is MyketTak1BillingGateway) {
+                val restored = (billingGateway as MyketTak1BillingGateway).queryAndRestoreExistingPurchases()
+                if (restored is Tak1PurchaseOutcome.VerifiedSuccess) {
+                    activationRepository?.recordPaidPermanentActivation(restored.receiptReference)
+                }
+            }
+        }
         viewModelScope.launch {
             val firstLaunch = preferencesRepository.recordFirstLaunchIfNeeded()
             val prefs = preferencesRepository.preferencesFlow.first()
@@ -1512,7 +1517,6 @@ class PlannerViewModel(
         val mgr = modelDownloadManager ?: return
         viewModelScope.launch {
             mgr.deleteDownloadedModel()
-            _localModelTestResult.value = null
             refreshAiAvailability()
             _feedback.emit(ActionFeedback.Success("فایل مدل آفلاین از حافظه برنامه حذف شد."))
         }
@@ -1527,78 +1531,6 @@ class PlannerViewModel(
                 _feedback.emit(ActionFeedback.Success(res.statusMessage))
             } else {
                 _feedback.emit(ActionFeedback.Error(res.statusMessage))
-            }
-        }
-    }
-
-    fun testLocalModelInference(prompt: String) {
-        val engine = localLLMEngine ?: return
-        val cleanPrompt = prompt.trim().ifBlank { "یک جمله کوتاه انگیزشی به فارسی بگو." }
-        viewModelScope.launch {
-            _isTestingLocalModel.value = true
-            _localModelTestResult.value = null
-            val startMs = System.currentTimeMillis()
-            try {
-                if (!engine.isReady()) {
-                    modelDownloadManager?.prepareLocalEngine(EngineBackendMode.CPU_SAFE)
-                }
-                val res = engine.generateDetailed(cleanPrompt)
-                val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-                val diagSummary = engine.lastDiagnostic.value?.toCompactReport().orEmpty()
-                when (res) {
-                    is AiInferenceResult.Success -> {
-                        _localModelTestResult.value = LocalModelTestResult(
-                            isSuccess = true,
-                            prompt = cleanPrompt,
-                            responseText = res.text,
-                            latencyMs = latency,
-                            backendUsed = engine.activeBackendLabel,
-                            diagnosticSummary = diagSummary
-                        )
-                    }
-                    is AiInferenceResult.NotConfigured -> {
-                        _localModelTestResult.value = LocalModelTestResult(
-                            isSuccess = false,
-                            prompt = cleanPrompt,
-                            responseText = "مدل آفلاین هنوز دانلود یا بارگذاری نشده است.",
-                            latencyMs = latency,
-                            backendUsed = engine.activeBackendLabel,
-                            diagnosticSummary = diagSummary
-                        )
-                    }
-                    is AiInferenceResult.EmptyResponse -> {
-                        _localModelTestResult.value = LocalModelTestResult(
-                            isSuccess = false,
-                            prompt = cleanPrompt,
-                            responseText = "پاسخ خالی از موتور محلی دریافت شد.",
-                            latencyMs = latency,
-                            backendUsed = engine.activeBackendLabel,
-                            diagnosticSummary = diagSummary
-                        )
-                    }
-                    is AiInferenceResult.Failure -> {
-                        _localModelTestResult.value = LocalModelTestResult(
-                            isSuccess = false,
-                            prompt = cleanPrompt,
-                            responseText = res.message ?: "خطای استنتاج آفلاین",
-                            latencyMs = latency,
-                            backendUsed = engine.activeBackendLabel,
-                            diagnosticSummary = diagSummary
-                        )
-                    }
-                    else -> {
-                        _localModelTestResult.value = LocalModelTestResult(
-                            isSuccess = false,
-                            prompt = cleanPrompt,
-                            responseText = "خطای غیرمنتظره در اجرای آزمایشی مدل.",
-                            latencyMs = latency,
-                            backendUsed = engine.activeBackendLabel,
-                            diagnosticSummary = diagSummary
-                        )
-                    }
-                }
-            } finally {
-                _isTestingLocalModel.value = false
             }
         }
     }
@@ -2251,7 +2183,7 @@ class PlannerViewModel(
         _supportErrorMessage.value = null
     }
 
-    // TAK1 Offline Digital-Signature AI Activation Actions
+    // TAK1 Offline AI Activation Actions
     fun submitActivationCode(rawPhone: String, rawCode: String) {
         val repo = activationRepository ?: return
         viewModelScope.launch {
@@ -2283,6 +2215,8 @@ class PlannerViewModel(
 
     fun attemptPaidActivation(phoneOrReference: String = "") {
         viewModelScope.launch {
+            _isActivationFeedbackError.value = false
+            _activationFeedbackMessage.value = "در حال اتصال به درگاه پرداخت مایکت..."
             when (val outcome = billingGateway.startPermanentPurchase(phoneOrReference)) {
                 is Tak1PurchaseOutcome.NotConfigured -> {
                     _isActivationFeedbackError.value = true
@@ -2302,9 +2236,10 @@ class PlannerViewModel(
                     _activationFeedbackMessage.value = "در حال انتظار برای تأیید تراکنش از درگاه پرداخت..."
                 }
                 is Tak1PurchaseOutcome.VerifiedSuccess -> {
-                    // Only reached when a real server-verified billing gateway exists
                     _isActivationFeedbackError.value = false
-                    _activationFeedbackMessage.value = "تراکنش با موفقیت تأیید شد."
+                    _activationFeedbackMessage.value = "پرداخت با موفقیت تأیید شد."
+                    activationRepository?.recordPaidPermanentActivation(outcome.receiptReference)
+                    _feedback.emit(ActionFeedback.Success("خرید دائمی همراه تک۱ با موفقیت فعال شد!"))
                 }
             }
         }

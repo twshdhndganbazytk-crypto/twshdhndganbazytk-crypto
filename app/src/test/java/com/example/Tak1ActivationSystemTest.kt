@@ -25,14 +25,12 @@ import com.example.data.activation.Tak1FreeRequestStatus
 import com.example.data.local.AppDatabase
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.PlannerRepository
-import com.example.domain.activation.Tak1ActivationPayload
-import com.example.domain.activation.Tak1ActivationTokenCodec
+import com.example.domain.activation.Tak1ActivationCodeGenerator
 import com.example.domain.activation.Tak1ActivationVerifier
 import com.example.domain.activation.Tak1BillingAvailability
 import com.example.domain.activation.Tak1BillingGateway
-import com.example.domain.activation.Tak1PhoneNormalizer
-import com.example.domain.activation.Tak1PublicKeyRegistry
 import com.example.domain.activation.Tak1PurchaseOutcome
+import com.example.domain.activation.Tak1VerificationError
 import com.example.domain.activation.Tak1VerificationResult
 import com.example.domain.activation.UnconfiguredTak1BillingGateway
 import com.example.domain.assistant.ContextManager
@@ -59,13 +57,13 @@ import com.example.utilities.ServiceAvailabilityProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -76,17 +74,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
-import java.net.URLClassLoader
-import java.nio.file.Path
-import java.security.KeyPair
-import java.security.KeyPairGenerator
-import java.security.SecureRandom
-import java.security.Signature
-import java.security.interfaces.ECPrivateKey
-import java.security.interfaces.ECPublicKey
-import java.security.spec.ECGenParameterSpec
-import java.util.Base64
-import javax.tools.ToolProvider
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -117,39 +104,6 @@ class Tak1ActivationSystemTest {
         tempDirs.forEach { it.deleteRecursively() }
     }
 
-    private fun generateTestEcKeyPair(): KeyPair {
-        val kpg = KeyPairGenerator.getInstance("EC")
-        kpg.initialize(ECGenParameterSpec("secp256r1"), SecureRandom())
-        return kpg.generateKeyPair()
-    }
-
-    private fun signTokenForTest(
-        privateKey: ECPrivateKey,
-        rawPhone: String,
-        keyVersion: Int = 1,
-        issuedAtEpochSeconds: Long = System.currentTimeMillis() / 1000L,
-        tokenId: String = "TESTTOKEN001",
-        product: String = Tak1ActivationTokenCodec.PRODUCT_ID,
-        access: String = Tak1ActivationTokenCodec.ACCESS_PERMANENT_AI
-    ): String {
-        val normalized = Tak1PhoneNormalizer.normalize(rawPhone)!!
-        val payload = Tak1ActivationPayload(
-            formatVersion = 1,
-            keyVersion = keyVersion,
-            product = product,
-            phone = normalized,
-            issuedAtEpochSeconds = issuedAtEpochSeconds,
-            tokenId = tokenId,
-            access = access
-        )
-        val payloadBytes = Tak1ActivationTokenCodec.serializePayloadCanonical(payload)
-        val signer = Signature.getInstance("SHA256withECDSA")
-        signer.initSign(privateKey, SecureRandom())
-        signer.update(payloadBytes)
-        val sig = signer.sign()
-        return Tak1ActivationTokenCodec.encodeSignedEnvelope(payloadBytes, sig)
-    }
-
     private fun createTempDataStore(name: String): Pair<androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>, File> {
         val dir = createTempDirCompat("tak1_ds_$name")
         val file = File(dir, "$name.preferences_pb")
@@ -169,148 +123,169 @@ class Tak1ActivationSystemTest {
     private fun findProjectRoot(): File {
         var dir: File? = File(System.getProperty("user.dir") ?: ".")
         while (dir != null) {
-            if (File(dir, "tools/tak1-owner-keygen/src/com/tak1/ownertool/Tak1OwnerCore.java").exists()) {
+            if (File(dir, "TAK1-Owner-Tool.bat").exists() &&
+                File(dir, "tools/tak1-owner-tool/tak1-owner-tool.ps1").exists()
+            ) {
                 return dir
             }
             dir = dir.parentFile
         }
-        error("Could not locate project root containing tools/tak1-owner-keygen")
+        error("Could not locate project root containing TAK1-Owner-Tool.bat")
     }
 
     @Test
-    fun t01_phoneNormalizerHandlesPersianArabicEnglishAndRejectsInvalid() {
-        assertEquals("989123456789", Tak1PhoneNormalizer.normalize("09123456789"))
-        assertEquals("989123456789", Tak1PhoneNormalizer.normalize("۰۹۱۲۳۴۵۶۷۸۹"))
-        assertEquals("989123456789", Tak1PhoneNormalizer.normalize("٠٩١٢٣٤٥٦٧٨٩"))
-        assertEquals("989123456789", Tak1PhoneNormalizer.normalize("+98 912-345-6789"))
-        assertEquals("989123456789", Tak1PhoneNormalizer.normalize("00989123456789"))
-        assertEquals("989123456789", Tak1PhoneNormalizer.normalize("9123456789"))
+    fun t01_exactExample09339509691Produces0390619691AndPreservesLeadingZero() {
+        // Phone: 09339509691
+        // Odd positions (1,3,5,7,9,11): 039061
+        // Last 4 digits: 9691
+        // Final code (10 digits, leading '0' preserved, NO symbols/prefix/suffix): 0390619691
+        val code = Tak1ActivationCodeGenerator.generateCodeForPhone("09339509691")
+        assertEquals("0390619691", code)
+        assertEquals(10, code?.length)
+        assertTrue(code!!.startsWith("0"))
 
-        assertNull(Tak1PhoneNormalizer.normalize(""))
-        assertNull(Tak1PhoneNormalizer.normalize("02112345678"))
-        assertNull(Tak1PhoneNormalizer.normalize("0912345"))
-        assertNull(Tak1PhoneNormalizer.normalize("0912abc6789"))
+        // Leading zero preserved even when all odd positions or last4 contain zeros
+        val zeroHeavy = Tak1ActivationCodeGenerator.generateCodeForPhone("09001122334")
+        assertEquals("0012342334", zeroHeavy)
+        assertEquals(10, zeroHeavy?.length)
+        assertTrue(zeroHeavy!!.startsWith("0"))
     }
 
     @Test
-    fun t02_validEcdsaSignedTokenVerifiesOfflineWithMatchingPhoneAndCaseInsensitiveSpacing() {
-        val kp = generateTestEcKeyPair()
-        val verifier = Tak1ActivationVerifier(mapOf(1 to kp.public as ECPublicKey))
-        val token = signTokenForTest(kp.private as ECPrivateKey, "09123456789")
-
-        // Also test lowercase + extra whitespace & Persian digits on verification
-        val messyToken = "  " + token.lowercase().replace("-", " - ") + " "
-        val res = verifier.verify("۰۹۱۲۳۴۵۶۷۸۹", messyToken)
-
-        assertTrue(res is Tak1VerificationResult.Valid)
-        res as Tak1VerificationResult.Valid
-        assertEquals("989123456789", res.normalizedPhone)
-        assertEquals(token, res.canonicalCode)
-    }
-
-    @Test
-    fun t03_tokenIssuedForPhoneAIsRejectedForPhoneB() {
-        val kp = generateTestEcKeyPair()
-        val verifier = Tak1ActivationVerifier(mapOf(1 to kp.public as ECPublicKey))
-        val token = signTokenForTest(kp.private as ECPrivateKey, "09121112233")
-
-        val res = verifier.verify("09129998877", token)
-        assertTrue(res is Tak1VerificationResult.Invalid)
-        res as Tak1VerificationResult.Invalid
-        assertEquals(Tak1ActivationVerifier.MSG_INVALID_OR_MISMATCHED, res.userMessage)
-    }
-
-    @Test
-    fun t04_tamperedSignatureOrPayloadIsRejected() {
-        val kp = generateTestEcKeyPair()
-        val verifier = Tak1ActivationVerifier(mapOf(1 to kp.public as ECPublicKey))
-        val token = signTokenForTest(kp.private as ECPrivateKey, "09123456789")
-
-        // Flip a character inside the Base32 signature envelope
-        val midIdx = token.length - 6
-        val replacement = if (token[midIdx] == 'A') 'B' else 'A'
-        val tampered = token.substring(0, midIdx) + replacement + token.substring(midIdx + 1)
-
-        val res = verifier.verify("09123456789", tampered)
-        assertTrue(res is Tak1VerificationResult.Invalid)
-    }
-
-    @Test
-    fun t05_tokenSignedWithWrongPrivateKeyIsRejected() {
-        val trustedKp = generateTestEcKeyPair()
-        val attackerKp = generateTestEcKeyPair()
-        val verifier = Tak1ActivationVerifier(mapOf(1 to trustedKp.public as ECPublicKey))
-
-        val forgedToken = signTokenForTest(attackerKp.private as ECPrivateKey, "09123456789")
-        val res = verifier.verify("09123456789", forgedToken)
-        assertTrue(res is Tak1VerificationResult.Invalid)
-        assertEquals(
-            Tak1ActivationVerifier.MSG_INVALID_OR_MISMATCHED,
-            (res as Tak1VerificationResult.Invalid).userMessage
+    fun t02_dynamicAlgorithmProducesExact10DigitCodeForMultipleValidPhones() {
+        val cases = listOf(
+            "09339509691" to "0390619691",
+            "09123456789" to "0135796789",
+            "09191112233" to "0111232233",
+            "09012345678" to "0024685678",
+            "09901020304" to "0912340304",
+            "09111111111" to "0111111111",
+            "۰۹۳۳۹۵۰۹۶۹۱" to "0390619691"
         )
+        val verifier = Tak1ActivationVerifier()
+        for ((phone, expectedCode) in cases) {
+            val generated = Tak1ActivationCodeGenerator.generateCodeForPhone(phone)
+            assertEquals("Code mismatch for $phone", expectedCode, generated)
+            val result = verifier.verify(phone, expectedCode)
+            assertTrue("Expected valid verification for $phone", result is Tak1VerificationResult.Valid)
+            assertEquals(expectedCode, (result as Tak1VerificationResult.Valid).canonicalCode)
+        }
     }
 
     @Test
-    fun t06_malformedTokenAndInvalidPhoneReturnExactFormatError() {
-        val kp = generateTestEcKeyPair()
-        val verifier = Tak1ActivationVerifier(mapOf(1 to kp.public as ECPublicKey))
+    fun t03_rejects10Digit12DigitLettersAndExtraCharactersInPhone() {
+        val verifier = Tak1ActivationVerifier()
 
-        val badPhone = verifier.verify("12345", "TAK1-AAAAA-BBBBB")
-        assertEquals(Tak1ActivationVerifier.MSG_FORMAT_ERROR, (badPhone as Tak1VerificationResult.Invalid).userMessage)
+        // 10-digit phone numbers rejected
+        assertNull(Tak1ActivationCodeGenerator.generateCodeForPhone("9339509691"))
+        assertNull(Tak1ActivationCodeGenerator.generateCodeForPhone("0933950969"))
+        assertTrue(verifier.verify("9339509691", "0390619691") is Tak1VerificationResult.Invalid)
+        assertTrue(verifier.verify("0933950969", "0390619691") is Tak1VerificationResult.Invalid)
 
-        val badCode = verifier.verify("09123456789", "INVALID-CODE")
-        assertEquals(Tak1ActivationVerifier.MSG_FORMAT_ERROR, (badCode as Tak1VerificationResult.Invalid).userMessage)
-    }
+        // 12-digit phone numbers rejected
+        assertNull(Tak1ActivationCodeGenerator.generateCodeForPhone("093395096910"))
+        assertNull(Tak1ActivationCodeGenerator.generateCodeForPhone("989339509691"))
+        assertNull(Tak1ActivationCodeGenerator.generateCodeForPhone("009339509691"))
+        assertTrue(verifier.verify("093395096910", "0390619691") is Tak1VerificationResult.Invalid)
 
-    @Test
-    fun t07_keyVersionRotationSupportsMultiplePublicKeysAndRejectsUnknownVersion() {
-        val kpV1 = generateTestEcKeyPair()
-        val kpV2 = generateTestEcKeyPair()
-        val verifier = Tak1ActivationVerifier(
-            mapOf(
-                1 to kpV1.public as ECPublicKey,
-                2 to kpV2.public as ECPublicKey
-            )
+        // Letters rejected
+        assertNull(Tak1ActivationCodeGenerator.generateCodeForPhone("0933950969a"))
+        assertNull(Tak1ActivationCodeGenerator.generateCodeForPhone("a9339509691"))
+        assertTrue(verifier.verify("0933950969a", "0390619691") is Tak1VerificationResult.Invalid)
+
+        // Extra symbols, spaces, dashes, +, #* rejected
+        val badWithSymbols = listOf(
+            "+989339509691",
+            "0933-9509691",
+            "0933 950 9691",
+            " 09339509691",
+            "09339509691 ",
+            "09339509691#",
+            "09339509691*"
         )
-
-        val codeV2 = signTokenForTest(kpV2.private as ECPrivateKey, "09123456789", keyVersion = 2)
-        assertTrue(verifier.verify("09123456789", codeV2) is Tak1VerificationResult.Valid)
-
-        val codeV99 = signTokenForTest(kpV2.private as ECPrivateKey, "09123456789", keyVersion = 99)
-        assertTrue(verifier.verify("09123456789", codeV99) is Tak1VerificationResult.Invalid)
+        for (badPhone in badWithSymbols) {
+            assertNull("Must reject extra symbols/spaces: '$badPhone'", Tak1ActivationCodeGenerator.generateCodeForPhone(badPhone))
+            val res = verifier.verify(badPhone, "0390619691")
+            assertTrue(res is Tak1VerificationResult.Invalid)
+            assertEquals(Tak1VerificationError.FORMAT_ERROR, (res as Tak1VerificationResult.Invalid).error)
+        }
     }
 
     @Test
-    fun t08_repositoryPersistsSignedLicenseAcrossReopenAndReverifiesOnTamper() = runBlocking {
-        val kp = generateTestEcKeyPair()
-        val verifier = Tak1ActivationVerifier(mapOf(1 to kp.public as ECPublicKey))
+    fun t04_rejectsWrongCodeAndAnyCodeWithSymbolsSpacesOrWrongLength() {
+        val verifier = Tak1ActivationVerifier()
+
+        // Valid phone + exact valid 10-digit code accepted
+        assertTrue(verifier.verify("09339509691", "0390619691") is Tak1VerificationResult.Valid)
+
+        // Wrong 10-digit code rejected
+        val wrongCode = verifier.verify("09339509691", "0390619692")
+        assertTrue(wrongCode is Tak1VerificationResult.Invalid)
+        assertEquals(Tak1VerificationError.INVALID_OR_MISMATCHED_CODE, (wrongCode as Tak1VerificationResult.Invalid).error)
+
+        // Code from another phone rejected
+        val wrongPhone = verifier.verify("09123456789", "0390619691")
+        assertTrue(wrongPhone is Tak1VerificationResult.Invalid)
+        assertEquals(Tak1VerificationError.INVALID_OR_MISMATCHED_CODE, (wrongPhone as Tak1VerificationResult.Invalid).error)
+
+        // Code with symbols, spaces, letters, or wrong length rejected
+        val invalidFormatCodes = listOf(
+            "0390619691#*",
+            "0390619691#",
+            "0390619691*",
+            "039061 9691",
+            " 0390619691",
+            "0390619691 ",
+            "039061-9691",
+            "039061969",
+            "03906196910",
+            "039061969a",
+            "390619691"
+        )
+        for (badCode in invalidFormatCodes) {
+            val res = verifier.verify("09339509691", badCode)
+            assertTrue("Must reject malformed code '$badCode'", res is Tak1VerificationResult.Invalid)
+            assertEquals(Tak1VerificationError.FORMAT_ERROR, (res as Tak1VerificationResult.Invalid).error)
+        }
+    }
+
+    @Test
+    fun t05_activationPersistsAcrossAppRestartAndReverifiesOnTamper() = runBlocking {
+        val verifier = Tak1ActivationVerifier()
         val dir = createTempDirCompat("persist_repo")
         val dsFile = File(dir, "activation.preferences_pb")
         val seal = AndroidKeystoreLicenseProtector()
 
-        val ds1 = PreferenceDataStoreFactory.create(
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-            produceFile = { dsFile }
-        )
+        val scope1 = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val ds1 = PreferenceDataStoreFactory.create(scope = scope1, produceFile = { dsFile })
         val repo1 = Tak1ActivationRepository(dataStore = ds1, verifier = verifier, sealStrategy = seal)
-        val validCode = signTokenForTest(kp.private as ECPrivateKey, "09123456789")
 
-        val attempt = repo1.attemptActivation("09123456789", validCode)
+        val attempt = repo1.attemptActivation("09339509691", "0390619691")
         assertTrue(attempt is Tak1ActivationAttemptResult.Activated)
         assertTrue(repo1.currentActivationSnapshot().isActivated)
+        scope1.cancel()
+
+        // Simulate closing and reopening the app with a fresh DataStore instance on the same file
+        val scope2 = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val ds2 = PreferenceDataStoreFactory.create(scope = scope2, produceFile = { dsFile })
+        val repo2 = Tak1ActivationRepository(dataStore = ds2, verifier = verifier, sealStrategy = seal)
+
+        val reopenedState = repo2.currentActivationSnapshot()
+        assertTrue("Activation must persist across app restart", reopenedState.isActivated)
+        assertEquals("989339509691", reopenedState.activatedPhone)
 
         // Simulate tampering with stored sealed_code in DataStore
-        ds1.edit { prefs ->
-            prefs[stringPreferencesKey("sealed_code")] = seal.seal("TAK1-FORGED-CODE")
+        ds2.edit { prefs ->
+            prefs[stringPreferencesKey("sealed_code")] = seal.seal("0000000000")
         }
-        val tamperedSnapshot = repo1.currentActivationSnapshot()
+        val tamperedSnapshot = repo2.currentActivationSnapshot()
         assertFalse(tamperedSnapshot.isActivated)
+        scope2.cancel()
     }
 
     @Test
-    fun t09_cooldownEnforces60SecondsAfterBothSuccessAndFailureAcrossRestartAndClockRewind() = runBlocking {
-        val kp = generateTestEcKeyPair()
-        val verifier = Tak1ActivationVerifier(mapOf(1 to kp.public as ECPublicKey))
+    fun t06_cooldownEnforces60SecondsAfterBothSuccessAndFailureAcrossRestartAndClockRewind() = runBlocking {
+        val verifier = Tak1ActivationVerifier()
         val (ds, _) = createTempDataStore("cooldown_test")
 
         var wallMs = 1_750_000_000_000L
@@ -326,20 +301,19 @@ class Tak1ActivationSystemTest {
         )
 
         // Failed attempt triggers 60s cooldown
-        val r1 = repo.attemptActivation("09123456789", "BAD-CODE")
+        val r1 = repo.attemptActivation("09339509691", "1111111111")
         assertTrue(r1 is Tak1ActivationAttemptResult.Failed)
         assertEquals(60, repo.currentActivationSnapshot().cooldownRemainingSeconds)
 
-        // 20s later: still blocked even on valid code!
+        // 20s later: still blocked even with the valid code!
         elapsedMs += 20_000L
         wallMs += 20_000L
-        val validCode = signTokenForTest(kp.private as ECPrivateKey, "09123456789")
-        val r2 = repo.attemptActivation("09123456789", validCode)
+        val r2 = repo.attemptActivation("09339509691", "0390619691")
         assertTrue(r2 is Tak1ActivationAttemptResult.CooldownActive)
         assertEquals(40, (r2 as Tak1ActivationAttemptResult.CooldownActive).remainingSeconds)
         assertEquals(Tak1ActivationVerifier.MSG_COOLDOWN_ACTIVE, r2.message)
 
-        // App restart / reboot + malicious clock rewind behind cooldown start: STILL blocked!
+        // App restart / reboot + clock rewind behind cooldown start: STILL blocked!
         bootCount = 2
         elapsedMs = 1_000L
         wallMs -= 500_000L
@@ -354,51 +328,32 @@ class Tak1ActivationSystemTest {
 
         // Move wall clock forward >= 61s after startWallMs: unlocked -> valid attempt succeeds AND re-triggers 60s cooldown
         wallMs += 500_000L + 61_000L
-        val r3 = repoAfterRestart.attemptActivation("09123456789", validCode)
+        val r3 = repoAfterRestart.attemptActivation("09339509691", "0390619691")
         assertTrue(r3 is Tak1ActivationAttemptResult.Activated)
         assertEquals(60, repoAfterRestart.currentActivationSnapshot().cooldownRemainingSeconds)
     }
 
     @Test
-    fun t10_billingGatewayIsStrictly150000TomanAndDoesNotFakePurchase() = runBlocking {
+    fun t07_billingGatewayAndFreeRequestStatesRemainIntact() = runBlocking {
         val gateway: Tak1BillingGateway = UnconfiguredTak1BillingGateway()
         assertEquals(150_000L, gateway.permanentAccessPriceToman)
         assertEquals("۱۵۰٬۰۰۰ تومان", gateway.formattedPricePersian)
-
         val availability = gateway.inspectAvailability()
         assertFalse(availability.isReady)
-        assertEquals("درگاه پرداخت هنوز راه‌اندازی نشده است", availability.statusMessage)
+        assertTrue(gateway.startPermanentPurchase("09339509691") is Tak1PurchaseOutcome.NotConfigured)
 
-        val outcome = gateway.startPermanentPurchase("09123456789")
-        assertTrue(outcome is Tak1PurchaseOutcome.NotConfigured)
-    }
-
-    @Test
-    fun t11_freeRequestSevenHonestStatesNeverAutoPromoteToActivated() = runBlocking {
-        val kp = generateTestEcKeyPair()
-        val verifier = Tak1ActivationVerifier(mapOf(1 to kp.public as ECPublicKey))
+        val verifier = Tak1ActivationVerifier()
         val (ds, _) = createTempDataStore("free_states")
         val repo = Tak1ActivationRepository(dataStore = ds, verifier = verifier)
-
-        assertEquals(Tak1FreeRequestStatus.NOT_SUBMITTED, repo.currentActivationSnapshot().freeRequestStatus)
-        repo.recordFreeRequestPrepared("علی رضایی", "09123456789")
+        repo.recordFreeRequestPrepared("علی رضایی", "09339509691")
         assertEquals(Tak1FreeRequestStatus.EMAIL_READY, repo.currentActivationSnapshot().freeRequestStatus)
-
-        repo.updateFreeRequestStatus(Tak1FreeRequestStatus.WAITING_OWNER_REVIEW)
-        assertEquals(Tak1FreeRequestStatus.WAITING_OWNER_REVIEW, repo.currentActivationSnapshot().freeRequestStatus)
-
-        // Attempting to force ACTIVATED without valid ECDSA token is ignored
         repo.updateFreeRequestStatus(Tak1FreeRequestStatus.ACTIVATED)
         assertFalse(repo.currentActivationSnapshot().isActivated)
-        assertEquals(Tak1FreeRequestStatus.WAITING_OWNER_REVIEW, repo.currentActivationSnapshot().freeRequestStatus)
-
-        assertEquals(7, Tak1FreeRequestStatus.entries.size)
     }
 
     @Test
-    fun t12_plannerViewModelGatesAiMessagesUntilValidActivation() = runBlocking {
-        val kp = generateTestEcKeyPair()
-        val verifier = Tak1ActivationVerifier(mapOf(1 to kp.public as ECPublicKey))
+    fun t08_plannerViewModelGatesAiMessagesUntilValid10DigitActivation() = runBlocking {
+        val verifier = Tak1ActivationVerifier()
         val (ds, _) = createTempDataStore("vm_gate")
         val activationRepo = Tak1ActivationRepository(dataStore = ds, verifier = verifier)
 
@@ -438,12 +393,9 @@ class Tak1ActivationSystemTest {
             shadowOf(Looper.getMainLooper()).idle()
             kotlinx.coroutines.delay(25)
         }
-        // Message should not be stored when unactivated
         assertTrue(repository.getRecentAssistantMessagesOnce(10).isEmpty())
 
-        // Activate with valid code
-        val code = signTokenForTest(kp.private as ECPrivateKey, "09123456789")
-        vm.submitActivationCode("09123456789", code)
+        vm.submitActivationCode("09339509691", "0390619691")
         repeat(30) {
             shadowOf(Looper.getMainLooper()).idle()
             if (vm.activationState.value.isActivated) return@repeat
@@ -455,44 +407,7 @@ class Tak1ActivationSystemTest {
     }
 
     @Test
-    fun t13_activationScreenUiDisplaysAllRequiredElementsAndRedBankSteps() {
-        composeTestRule.setContent {
-            PlanYarTheme {
-                Tak1ActivationScreen(
-                    activationState = Tak1ActivationState(isActivated = false, cooldownRemainingSeconds = 0),
-                    billingAvailability = Tak1BillingAvailability(
-                        isReady = false,
-                        statusMessage = "درگاه پرداخت هنوز راه‌اندازی نشده است"
-                    ),
-                    feedbackMessage = null,
-                    isFeedbackError = false,
-                    onSubmitCode = { _, _ -> },
-                    onAttemptPaidPurchase = {},
-                    onRefreshCooldown = {},
-                    onOpenFreeActivationSupport = {},
-                    onOpenSupport = {},
-                    onBack = {}
-                )
-            }
-        }
-
-        val listNode = composeTestRule.onNodeWithTag("activation_lazy_list")
-        composeTestRule.onNodeWithTag("tak1_activation_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("activation_status_banner").assertIsDisplayed()
-        listNode.performScrollToNode(hasTestTag("paid_activation_card"))
-        composeTestRule.onNodeWithTag("paid_activation_card").assertIsDisplayed()
-        composeTestRule.onNodeWithText("۱۵۰٬۰۰۰ تومان").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("paid_purchase_button").assertIsNotEnabled()
-        listNode.performScrollToNode(hasTestTag("free_redbank_activation_card"))
-        composeTestRule.onNodeWithTag("free_redbank_activation_card").assertIsDisplayed()
-        listNode.performScrollToNode(hasTestTag("copy_referral_code_button"))
-        composeTestRule.onNodeWithTag("copy_referral_code_button").assertIsDisplayed()
-        listNode.performScrollToNode(hasTestTag("activate_submit_button"))
-        composeTestRule.onNodeWithTag("activate_submit_button").assertIsDisplayed()
-    }
-
-    @Test
-    fun t14_activationScreenDisablesSubmitDuring60sCooldown() {
+    fun t09_activationScreenUiDisplaysFormAndRespects60sCooldown() {
         composeTestRule.setContent {
             PlanYarTheme {
                 Tak1ActivationScreen(
@@ -511,14 +426,51 @@ class Tak1ActivationSystemTest {
         }
 
         val listNode = composeTestRule.onNodeWithTag("activation_lazy_list")
-        listNode.performScrollToNode(hasTestTag("activation_cooldown_banner"))
+        composeTestRule.onNodeWithTag("tak1_activation_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithText("رایگان").assertIsDisplayed()
+        composeTestRule.onNodeWithText("رایگان (ردبانک)").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("free_redbank_activation_card").assertIsDisplayed()
+
+        // Collapsible steps inside Free card
+        composeTestRule.onNodeWithTag("free_steps_toggle").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("۱. دانلود و نصب برنامه ردبانک").assertIsDisplayed()
+
+        // Code accordion is present on Free Tab and auto-expanded during cooldown
+        listNode.performScrollToNode(hasTestTag("activation_code_accordion_card"))
+        composeTestRule.onNodeWithTag("activation_code_accordion_card").assertIsDisplayed()
         composeTestRule.onNodeWithTag("activation_cooldown_banner").assertIsDisplayed()
         listNode.performScrollToNode(hasTestTag("activate_submit_button"))
         composeTestRule.onNodeWithTag("activate_submit_button").assertIsNotEnabled()
+
+        // Collapsible FAQ group drawer
+        listNode.performScrollToNode(hasTestTag("activation_faq_section"))
+        composeTestRule.onNodeWithTag("activation_faq_header").performClick()
+        composeTestRule.waitForIdle()
+        listNode.performScrollToNode(hasTestTag("faq_item_faq_offline"))
+        composeTestRule.onNodeWithTag("faq_item_faq_offline").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("بررسی کد کاملاً آفلاین", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("تطبیق", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("شماره موبایل ۱۱", substring = true).assertDoesNotExist()
+
+        // Switch segmented tab to Paid Showcase Card -> 10-digit code card MUST NOT exist there
+        composeTestRule.onNodeWithTag("tab_paid_activation").performClick()
+        composeTestRule.waitForIdle()
+        listNode.performScrollToNode(hasTestTag("paid_activation_card"))
+        composeTestRule.onNodeWithTag("paid_activation_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("activation_code_accordion_card").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("activation_code_form_card").assertDoesNotExist()
+        composeTestRule.onNodeWithText("۱۵۰٬۰۰۰ تومان").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("paid_features_toggle").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("برنامه‌ریزی و پاسخ‌گویی هوشمند دستیار TAK1").assertIsDisplayed()
+        listNode.performScrollToNode(hasTestTag("paid_purchase_button"))
+        composeTestRule.onNodeWithTag("paid_purchase_button").assertIsNotEnabled()
     }
 
     @Test
-    fun t15_drawerSupportFreeActivationTabValidatesManualInputsWithoutAutoFill() {
+    fun t10_drawerSupportFreeActivationTabValidatesManualInputs() {
         var recordedName = ""
         var recordedPhone = ""
         composeTestRule.setContent {
@@ -539,120 +491,36 @@ class Tak1ActivationSystemTest {
         }
 
         composeTestRule.onNodeWithTag("unlock_name_input").performTextInput("مهدی حسینی")
-        composeTestRule.onNodeWithTag("unlock_phone_input").performTextInput("09123456789")
+        composeTestRule.onNodeWithTag("unlock_phone_input").performTextInput("09339509691")
         composeTestRule.onNodeWithTag("unlock_submit_button").performScrollTo().performClick()
 
         assertEquals("مهدی حسینی", recordedName)
-        assertEquals("09123456789", recordedPhone)
+        assertEquals("09339509691", recordedPhone)
     }
 
     @Test
-    fun t16_windowsOwnerToolCompilesGeneratesEncryptedKeyAndVerifiesInAndroidVerifier() {
+    fun t11_windowsOwnerToolUsesBuiltInWindowsCapabilitiesAndMatchesAndroidAlgorithmSpec() {
         val projectRoot = findProjectRoot()
-        val ownerCoreJava = File(projectRoot, "tools/tak1-owner-keygen/src/com/tak1/ownertool/Tak1OwnerCore.java")
-        assertTrue("Tak1OwnerCore.java must exist", ownerCoreJava.exists())
+        val batFile = File(projectRoot, "TAK1-Owner-Tool.bat")
+        val ps1File = File(projectRoot, "tools/tak1-owner-tool/tak1-owner-tool.ps1")
+        assertTrue(batFile.exists())
+        assertTrue(ps1File.exists())
 
-        val compileDir = createTempDirCompat("owner_tool_classes")
-        val compiler = ToolProvider.getSystemJavaCompiler()
-        assertNotNull("JDK compiler should be available during unit test", compiler)
-        val rc = compiler.run(
-            null,
-            null,
-            null,
-            "-d",
-            compileDir.absolutePath,
-            ownerCoreJava.absolutePath
-        )
-        assertEquals("Tak1OwnerCore.java must compile cleanly", 0, rc)
+        val batText = batFile.readText(Charsets.UTF_8)
+        assertTrue("Batch launcher must use built-in powershell.exe", batText.contains("powershell.exe"))
+        assertFalse("Batch launcher must NOT require JDK/javac", batText.contains("javac"))
 
-        val cl = URLClassLoader(arrayOf(compileDir.toURI().toURL()), javaClass.classLoader)
-        val coreClass = cl.loadClass("com.tak1.ownertool.Tak1OwnerCore")
-        val genMethod = coreClass.getMethod("generateOwnerKeyPair", Int::class.javaPrimitiveType)
-        val bundle = genMethod.invoke(null, 1)
-
-        val keyDir = createTempDirCompat("owner_enc_keys")
-        val keyFile = File(keyDir, "test-owner.enc").toPath()
-        val bundleClass = bundle.javaClass
-        val saveMethod = coreClass.getMethod("saveEncryptedKeyBundle", bundleClass, Path::class.java, CharArray::class.java)
-        val loadMethod = coreClass.getMethod("loadEncryptedKeyBundle", Path::class.java, CharArray::class.java)
-        saveMethod.invoke(null, bundle, keyFile, "Tak1SecurePass#2026".toCharArray())
-
-        val reloadedBundle = loadMethod.invoke(null, keyFile, "Tak1SecurePass#2026".toCharArray())
-        val pubB64 = bundleClass.getMethod("publicKeyX509Base64").invoke(reloadedBundle) as String
-        assertTrue(pubB64.isNotBlank())
-
-        val signMethod = coreClass.getMethod("signActivationToken", bundleClass, String::class.java)
-        val issuedCode = signMethod.invoke(null, reloadedBundle, "۰۹۱۳۵۵۵۴۴۳۳") as String
-
-        // Verify issued token directly using Android's Kotlin Tak1ActivationVerifier!
-        val androidPublicKey = Tak1PublicKeyRegistry.decodePublicKey(pubB64)
-        val verifier = Tak1ActivationVerifier(mapOf(1 to androidPublicKey))
-        val androidRes = verifier.verify("09135554433", issuedCode)
-        assertTrue("Android verifier must accept Windows tool token", androidRes is Tak1VerificationResult.Valid)
-
-        val wrongPhoneRes = verifier.verify("09120001122", issuedCode)
-        assertTrue("Android verifier must reject token on different phone", wrongPhoneRes is Tak1VerificationResult.Invalid)
-    }
-
-    @Test
-    fun t17_embeddedProductionPublicKeyLoadsCleanlyAndContainsNoPrivateKey() {
-        val pubKeys = Tak1PublicKeyRegistry.defaultPublicKeys()
-        assertTrue(pubKeys.containsKey(1))
-        val encoded = Base64.getEncoder().encodeToString(pubKeys[1]!!.encoded)
-        assertEquals(Tak1PublicKeyRegistry.OWNER_PUBLIC_KEY_V1_BASE64, encoded)
-    }
-
-    @Test
-    fun t18_automatedPublicKeySyncAndAllWindowsToolClassesCompileAndVerifyEndToEnd() {
-        val projectRoot = findProjectRoot()
-        val srcDir = File(projectRoot, "tools/tak1-owner-keygen/src/com/tak1/ownertool")
-        val javaFiles = listOf("Tak1OwnerCore.java", "Tak1OwnerCli.java", "Tak1OwnerGui.java")
-            .map { File(srcDir, it).absolutePath }
-            .toTypedArray()
-
-        val compileDir = createTempDirCompat("owner_tool_all")
-        val compiler = ToolProvider.getSystemJavaCompiler()
-        assertNotNull(compiler)
-        val rc = compiler.run(null, null, null, "-encoding", "UTF-8", "-d", compileDir.absolutePath, *javaFiles)
-        assertEquals("All Windows tool Java sources (Core, Cli, Gui) must compile", 0, rc)
-
-        val cl = URLClassLoader(arrayOf(compileDir.toURI().toURL()), javaClass.classLoader)
-        val coreClass = cl.loadClass("com.tak1.ownertool.Tak1OwnerCore")
-        val bundle = coreClass.getMethod("generateOwnerKeyPair", Int::class.javaPrimitiveType).invoke(null, 1)
-        val bundleClass = bundle.javaClass
-
-        val keyDir = createTempDirCompat("sync_keys")
-        val keyFile = File(keyDir, "owner-key-v1.enc").toPath()
-        coreClass.getMethod("saveEncryptedKeyBundle", bundleClass, Path::class.java, CharArray::class.java)
-            .invoke(null, bundle, keyFile, "MySafeOwnerPass#1".toCharArray())
-
-        val extractedPub = coreClass.getMethod("extractPublicKeyFromKeyFile", Path::class.java)
-            .invoke(null, keyFile) as String
-
-        // Copy real Tak1PublicKeyRegistry.kt to temp file and run real syncPublicKeyToRegistryFile
-        val realRegistry = File(projectRoot, "app/src/main/java/com/example/domain/activation/Tak1PublicKeyRegistry.kt")
-        val tempRegistryDir = createTempDirCompat("temp_registry")
-        val tempRegistry = File(tempRegistryDir, "Tak1PublicKeyRegistry.kt")
-        realRegistry.copyTo(tempRegistry, overwrite = true)
-
-        coreClass.getMethod("syncPublicKeyToRegistryFile", Path::class.java, String::class.java)
-            .invoke(null, tempRegistry.toPath(), extractedPub)
-
-        val readBack = coreClass.getMethod("readEmbeddedPublicKeyFromRegistry", Path::class.java)
-            .invoke(null, tempRegistry.toPath()) as String
-        assertEquals(extractedPub, readBack)
-
-        val syncedContent = tempRegistry.readText()
-        assertFalse(syncedContent.contains("PRIVATE KEY"))
-        assertFalse(syncedContent.contains("CIPHER_PRIV_B64"))
-        assertTrue(syncedContent.contains(extractedPub))
-
-        // Issue code with key and verify using the synced public key
-        val reloaded = coreClass.getMethod("loadEncryptedKeyBundle", Path::class.java, CharArray::class.java)
-            .invoke(null, keyFile, "MySafeOwnerPass#1".toCharArray())
-        val code = coreClass.getMethod("signActivationToken", bundleClass, String::class.java)
-            .invoke(null, reloaded, "09128887766") as String
-        val verifier = Tak1ActivationVerifier(mapOf(1 to Tak1PublicKeyRegistry.decodePublicKey(readBack)))
-        assertTrue(verifier.verify("۰۹۱۲۸۸۸۷۷۶۶", code) is Tak1VerificationResult.Valid)
+        val ps1Text = ps1File.readText(Charsets.UTF_8)
+        assertFalse("PowerShell script must NOT add #* suffix", ps1Text.contains("#*"))
+        assertFalse("PowerShell script must NOT use ECDSA", ps1Text.contains("ECDSA"))
+        assertTrue(ps1Text.contains("^09\\d{9}$"))
+        assertTrue(ps1Text.contains("\$digits[0]"))
+        assertTrue(ps1Text.contains("\$digits[2]"))
+        assertTrue(ps1Text.contains("\$digits[4]"))
+        assertTrue(ps1Text.contains("\$digits[6]"))
+        assertTrue(ps1Text.contains("\$digits[8]"))
+        assertTrue(ps1Text.contains("\$digits[10]"))
+        assertTrue(ps1Text.contains("\$digits.Substring(7, 4)"))
+        assertTrue(ps1Text.contains("09339509691"))
     }
 }

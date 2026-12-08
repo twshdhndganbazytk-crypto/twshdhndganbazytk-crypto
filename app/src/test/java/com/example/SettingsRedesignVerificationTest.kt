@@ -185,14 +185,7 @@ class SettingsRedesignVerificationTest {
 
         assertTrue(arrivedAtSupportRoute)
         composeTestRule.onNodeWithTag("drawer_support_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("tab_report_issue").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("tab_free_ai_unlock").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("report_name_input").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("report_phone_input").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("report_problem_input").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("report_submit_button")
-            .performScrollTo()
-            .assertIsDisplayed()
+        composeTestRule.onNodeWithTag("contact_email_card").assertIsDisplayed()
 
         // Verify system BackHandler returns cleanly to MAIN drawer host
         composeTestRule.runOnUiThread {

@@ -17,7 +17,6 @@ import com.example.domain.assistant.ModelDownloadManager
 import com.example.domain.assistant.ModelDownloadSnapshot
 import com.example.domain.assistant.OfflineAiSetupStatus
 import com.example.features.assistant.OfflineAiSetupScreen
-import com.example.presentation.LocalModelTestResult
 import com.example.ui.theme.PlanYarTheme
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -31,7 +30,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import android.os.Looper
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import okio.BufferedSource
 import okio.buffer
 import okio.source
@@ -238,6 +237,71 @@ class ModelDownloadManagerTest {
     }
 
     @Test
+    fun preconfiguredTokenProvider_isUsedAutomaticallyWithoutLeakingToken_andUnconfiguredPlaceholderIsIgnored() = runTest {
+        val payload = ByteArray(2048) { 0x5B }
+        val configuredSecret = "hf_preconfigured_readonly_secret_12345"
+        var capturedAuthHeader: String? = null
+
+        val client = createClient { req ->
+            capturedAuthHeader = req.header("Authorization")
+            Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(payload.toResponseBody("application/octet-stream".toMediaType()))
+                .build()
+        }
+
+        val managerWithToken = ModelDownloadManager(
+            context = context,
+            localLLMEngine = engine,
+            httpClient = client,
+            minValidSizeBytes = 512L,
+            diskSpaceBufferBytes = 512L,
+            storageSpaceProvider = { 10L * 1024L * 1024L },
+            debugLoggingEnabled = true,
+            configuredTokenProvider = { configuredSecret }
+        )
+
+        assertTrue(managerWithToken.isPreconfiguredTokenAvailable)
+        val snap = managerWithToken.startOrResumeDownload()
+        assertEquals("Bearer $configuredSecret", capturedAuthHeader)
+        assertTrue(managerWithToken.modelFile.exists())
+        assertFalse(snap.statusMessage.contains(configuredSecret))
+        assertFalse(snap.debugDiagnostic.orEmpty().contains(configuredSecret))
+        context.filesDir.walkTopDown().filter { it.isFile }.forEach { f ->
+            val text = runCatching { f.readText() }.getOrDefault("")
+            assertFalse("Token leaked in ${f.name}", text.contains(configuredSecret))
+        }
+
+        cleanupModelFiles()
+        var anonymousAuthHeader: String? = "unexpected"
+        val managerUnconfigured = ModelDownloadManager(
+            context = context,
+            localLLMEngine = engine,
+            httpClient = createClient { req ->
+                anonymousAuthHeader = req.header("Authorization")
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(payload.toResponseBody("application/octet-stream".toMediaType()))
+                    .build()
+            },
+            minValidSizeBytes = 512L,
+            diskSpaceBufferBytes = 512L,
+            storageSpaceProvider = { 10L * 1024L * 1024L },
+            configuredTokenProvider = { null }
+        )
+
+        assertFalse(managerUnconfigured.isPreconfiguredTokenAvailable)
+        managerUnconfigured.startOrResumeDownload()
+        assertEquals(null, anonymousAuthHeader)
+    }
+
+    @Test
     fun http404_429_timeout_htmlBody_andShaMismatch_areHandledSafely() = runTest {
         // 1. 404
         val mgr404 = ModelDownloadManager(
@@ -374,9 +438,8 @@ class ModelDownloadManagerTest {
     }
 
     @Test
-    fun offlineAiSetupScreen_rendersStatusesControlsAndTestResult() {
+    fun offlineAiSetupScreen_showsNewHeadersAnimatedVpnWarningAndHidesRemovedSections() {
         var downloadClicks = 0
-        var testClicks = 0
         val currentSnapshot = androidx.compose.runtime.mutableStateOf(
             ModelDownloadSnapshot(
                 status = OfflineAiSetupStatus.PAUSED,
@@ -387,25 +450,35 @@ class ModelDownloadManagerTest {
                 statusMessage = "دانلود متوقف شد؛ از همین نقطه قابل ادامه است."
             )
         )
-        val testRes = androidx.compose.runtime.mutableStateOf<LocalModelTestResult?>(null)
 
         composeTestRule.setContent {
             PlanYarTheme {
                 OfflineAiSetupScreen(
                     snapshot = currentSnapshot.value,
-                    isTestingModel = false,
-                    testResult = testRes.value,
                     onRefreshState = {},
                     onStartOrResumeDownload = { downloadClicks++ },
                     onPauseDownload = {},
                     onCancelDownload = {},
                     onPrepareEngine = {},
                     onDeleteModel = {},
-                    onRunLocalTest = { testClicks++ },
-                    onBack = {}
+                    onBack = {},
+                    isTokenConfigured = true
                 )
             }
         }
+
+        // Red section: Main title + delicate "آفلاین" subtitle
+        composeTestRule.onNodeWithTag("offline_ai_header_title").assertIsDisplayed()
+        composeTestRule.onNodeWithText("هوش مصنوعی همراه تک۱").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("offline_ai_header_subtitle").assertIsDisplayed()
+        composeTestRule.onNodeWithText("آفلاین").assertIsDisplayed()
+
+        // Green section: "آماده‌سازی هوش مصنوعی" + VPN advisory warning visible during pending/download states
+        composeTestRule.onNodeWithTag("offline_ai_list")
+            .performScrollToNode(hasTestTag("offline_ai_status_card_title"))
+        composeTestRule.onNodeWithText("آماده‌سازی هوش مصنوعی").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("offline_ai_vpn_warning").assertIsDisplayed()
+        composeTestRule.onNodeWithText("⚠ برای دانلود مدل، فیلترشکن را روشن کنید.").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("offline_ai_list")
             .performScrollToNode(hasTestTag("offline_ai_status_title"))
@@ -416,10 +489,21 @@ class ModelDownloadManagerTest {
         composeTestRule.onNodeWithText("ادامه دانلود مدل").assertIsDisplayed()
         composeTestRule.onNodeWithTag("offline_ai_download_button").performClick()
         assertEquals(1, downloadClicks)
-        composeTestRule.onNodeWithTag("offline_ai_list")
-            .performScrollToNode(hasTestTag("offline_ai_test_button"))
-        composeTestRule.onNodeWithTag("offline_ai_test_button").assertIsNotEnabled()
 
+        // White section: Read-only automatic token status, NO manual token input
+        composeTestRule.onNodeWithTag("offline_ai_list")
+            .performScrollToNode(hasTestTag("offline_ai_auto_token_status"))
+        composeTestRule.onNodeWithTag("offline_ai_auto_token_status").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("offline_ai_token_toggle").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("offline_ai_token_input").assertDoesNotExist()
+
+        // Blue section: Completely removed
+        composeTestRule.onNodeWithText("آزمایش واقعی مدل روی دستگاه").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("offline_ai_test_input").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("offline_ai_test_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("offline_ai_test_result").assertDoesNotExist()
+
+        // Transition to READY: VPN warning must hide automatically once downloaded
         composeTestRule.runOnIdle {
             currentSnapshot.value = ModelDownloadSnapshot(
                 status = OfflineAiSetupStatus.READY,
@@ -430,30 +514,17 @@ class ModelDownloadManagerTest {
                 activeBackendLabel = "CPU (4 threads)",
                 statusMessage = "مدل آفلاین Gemma 4 E2B-it آماده اجراست."
             )
-            testRes.value = LocalModelTestResult(
-                isSuccess = true,
-                prompt = "سلام",
-                responseText = "سلام! من دستیار آفلاین شما هستم.",
-                latencyMs = 420L,
-                backendUsed = "CPU (4 threads)"
-            )
         }
 
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("offline_ai_vpn_warning").assertDoesNotExist()
         composeTestRule.onNodeWithTag("offline_ai_list")
             .performScrollToNode(hasTestTag("offline_ai_delete_button"))
         composeTestRule.onNodeWithTag("offline_ai_delete_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("offline_ai_list")
-            .performScrollToNode(hasTestTag("offline_ai_test_button"))
-        composeTestRule.onNodeWithTag("offline_ai_test_button").assertIsEnabled()
-        composeTestRule.onNodeWithTag("offline_ai_test_button").performClick()
-        assertEquals(1, testClicks)
-        composeTestRule.onNodeWithTag("offline_ai_list")
-            .performScrollToNode(hasTestTag("offline_ai_test_result"))
-        composeTestRule.onNodeWithTag("offline_ai_test_result").assertIsDisplayed()
     }
 
     @Test
-    fun startOrResumeDownload_executesNetworkOffMainThread_evenWhenCalledFromMainThread() = runTest {
+    fun startOrResumeDownload_executesNetworkOffMainThread_evenWhenCalledFromMainThread() {
         val payload = ByteArray(1024) { 0x44 }
         val executedOnMainThread = AtomicReference<Boolean?>(null)
         val mainThread = Looper.getMainLooper().thread
@@ -476,10 +547,16 @@ class ModelDownloadManagerTest {
             storageSpaceProvider = { 10_000_000L }
         )
 
-        withContext(Dispatchers.Main.immediate) {
+        val job = kotlinx.coroutines.CoroutineScope(Dispatchers.Main.immediate).launch {
+            assertEquals(mainThread, Thread.currentThread())
             manager.startOrResumeDownload()
         }
-
+        val deadline = System.currentTimeMillis() + 10_000L
+        while (!job.isCompleted && System.currentTimeMillis() < deadline) {
+            org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue(job.isCompleted)
         assertEquals(false, executedOnMainThread.get())
         assertTrue(manager.modelFile.exists())
     }

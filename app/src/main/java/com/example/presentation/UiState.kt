@@ -93,15 +93,6 @@ data class SupportUiState(
     val errorMessage: String? = null
 )
 
-data class LocalModelTestResult(
-    val isSuccess: Boolean,
-    val prompt: String,
-    val responseText: String,
-    val latencyMs: Long,
-    val backendUsed: String,
-    val diagnosticSummary: String = ""
-)
-
 sealed interface ActionFeedback {
     data class Success(val message: String) : ActionFeedback
     data class Error(val message: String) : ActionFeedback

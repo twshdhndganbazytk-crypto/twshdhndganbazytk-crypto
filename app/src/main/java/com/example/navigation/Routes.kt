@@ -23,6 +23,8 @@ object Routes {
     const val SETTINGS = "settings"
     const val SUPPORT = "settings_support"
     const val DRAWER_SUPPORT = "drawer_support"
+    const val DRAWER_SUPPORT_FREE_AI = "drawer_support_free_ai"
+    const val AI_ACTIVATION = "ai_activation"
     const val GUIDE = "guide"
 
     fun goalForm(goalId: Long? = null): String =

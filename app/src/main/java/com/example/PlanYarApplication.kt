@@ -8,7 +8,11 @@ import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.ConversationHistoryRepository
 import com.example.data.repository.PlannerRepository
 import com.example.data.repository.RoomConversationHistoryRepository
+import com.example.data.activation.Tak1ActivationRepository
 import com.example.domain.OfflineAssistantEngine
+import com.example.domain.activation.Tak1ActivationVerifier
+import com.example.domain.activation.Tak1BillingGateway
+import com.example.domain.activation.UnconfiguredTak1BillingGateway
 import com.example.domain.assistant.AIAvailabilityManager
 import com.example.domain.assistant.AIEngine
 import com.example.domain.assistant.AIProvider
@@ -70,6 +74,15 @@ class PlanYarApplication : Application() {
     val reminderScheduler: ReminderScheduler by lazy { ReminderScheduler(this) }
     val networkMonitor: NetworkAvailabilityMonitor by lazy { NetworkAvailabilityMonitor(this) }
     val offlineAssistantEngine: OfflineAssistantEngine by lazy { OfflineAssistantEngine(repository, reminderScheduler) }
+
+    val activationVerifier: Tak1ActivationVerifier by lazy { Tak1ActivationVerifier() }
+    val billingGateway: Tak1BillingGateway by lazy { UnconfiguredTak1BillingGateway() }
+    val activationRepository: Tak1ActivationRepository by lazy {
+        Tak1ActivationRepository(
+            context = this,
+            verifier = activationVerifier
+        )
+    }
 
     @Volatile
     var cachedPreferences: UserPreferences = UserPreferences()

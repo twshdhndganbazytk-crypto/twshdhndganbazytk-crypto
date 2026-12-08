@@ -23,3 +23,15 @@ web/.env*
 !web/.env.example
 supabase/.temp
 debug.keystore
+*.pem
+*.p8
+*.jks
+*.keystore
+*.enc
+tak1-owner-private*
+tools/tak1-owner-keygen/keys/
+tools/tak1-owner-keygen/out/
+tools/tak1-owner-keygen/*.jar
+keys/
+*.class
+

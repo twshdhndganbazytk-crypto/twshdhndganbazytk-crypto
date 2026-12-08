@@ -47,6 +47,7 @@ import com.example.components.PlanYarBottomNavigation
 import com.example.components.PlanYarDrawerSheet
 import com.example.components.QuickCreateBottomSheet
 import com.example.components.ReviewDialog
+import com.example.features.activation.Tak1ActivationScreen
 import com.example.features.activities.ActivitiesScreen
 import com.example.features.activities.ActivityFormScreen
 import com.example.features.assistant.AssistantScreen
@@ -139,6 +140,9 @@ fun PlanYarApp(
     val modelDownloadState by viewModel.modelDownloadState.collectAsStateWithLifecycle()
     val isTestingLocalModel by viewModel.isTestingLocalModel.collectAsStateWithLifecycle()
     val localModelTestResult by viewModel.localModelTestResult.collectAsStateWithLifecycle()
+    val activationState by viewModel.activationState.collectAsStateWithLifecycle()
+    val activationFeedback by viewModel.activationFeedbackMessage.collectAsStateWithLifecycle()
+    val isActivationFeedbackError by viewModel.isActivationFeedbackError.collectAsStateWithLifecycle()
 
     if (state.isLoading) {
         Box(modifier = Modifier.fillMaxSize().background(DarkBackground))
@@ -461,12 +465,26 @@ fun PlanYarApp(
             }
 
             composable(Routes.ASSISTANT) {
-                AssistantScreen(
-                    messages = assistantState.messages,
-                    isThinking = assistantState.isThinking,
-                    userName = state.preferences.userName,
-                    goals = state.goals,
-                    todayTasks = state.activities.filter { !it.isArchived && it.dateEpochDay == state.selectedEpochDay },
+                if (!activationState.isActivated) {
+                    Tak1ActivationScreen(
+                        activationState = activationState,
+                        billingAvailability = viewModel.billingAvailability,
+                        feedbackMessage = activationFeedback,
+                        isFeedbackError = isActivationFeedbackError,
+                        onSubmitCode = { phone, code -> viewModel.submitActivationCode(phone, code) },
+                        onAttemptPaidPurchase = { viewModel.attemptPaidActivation() },
+                        onRefreshCooldown = { viewModel.refreshActivationCooldown() },
+                        onOpenFreeActivationSupport = { navController.navigate(Routes.DRAWER_SUPPORT_FREE_AI) },
+                        onOpenSupport = { navController.navigate(Routes.DRAWER_SUPPORT) },
+                        onBack = { navController.popBackStack() }
+                    )
+                } else {
+                    AssistantScreen(
+                        messages = assistantState.messages,
+                        isThinking = assistantState.isThinking,
+                        userName = state.preferences.userName,
+                        goals = state.goals,
+                        todayTasks = state.activities.filter { !it.isArchived && it.dateEpochDay == state.selectedEpochDay },
                     habits = state.habits,
                     sessions = assistantState.sessions,
                     activeSessionId = assistantState.activeSessionId,
@@ -531,8 +549,9 @@ fun PlanYarApp(
                             else -> navController.popBackStack()
                         }
                     },
-                    onBack = { navController.popBackStack() }
-                )
+                        onBack = { navController.popBackStack() }
+                    )
+                }
             }
 
             composable(Routes.OFFLINE_AI_SETUP) {
@@ -613,6 +632,37 @@ fun PlanYarApp(
 
             composable(Routes.DRAWER_SUPPORT) {
                 DrawerSupportScreen(
+                    onBack = { navController.popBackStack() },
+                    initialTab = 0,
+                    activationState = activationState,
+                    onRecordFreeRequestPrepared = { name, phone -> viewModel.recordFreeRequestEmailPrepared(name, phone) },
+                    onUpdateFreeRequestStatus = { status -> viewModel.updateFreeRequestStatus(status) },
+                    onOpenActivationScreen = { navController.navigate(Routes.AI_ACTIVATION) }
+                )
+            }
+
+            composable(Routes.DRAWER_SUPPORT_FREE_AI) {
+                DrawerSupportScreen(
+                    onBack = { navController.popBackStack() },
+                    initialTab = 1,
+                    activationState = activationState,
+                    onRecordFreeRequestPrepared = { name, phone -> viewModel.recordFreeRequestEmailPrepared(name, phone) },
+                    onUpdateFreeRequestStatus = { status -> viewModel.updateFreeRequestStatus(status) },
+                    onOpenActivationScreen = { navController.navigate(Routes.AI_ACTIVATION) }
+                )
+            }
+
+            composable(Routes.AI_ACTIVATION) {
+                Tak1ActivationScreen(
+                    activationState = activationState,
+                    billingAvailability = viewModel.billingAvailability,
+                    feedbackMessage = activationFeedback,
+                    isFeedbackError = isActivationFeedbackError,
+                    onSubmitCode = { phone, code -> viewModel.submitActivationCode(phone, code) },
+                    onAttemptPaidPurchase = { viewModel.attemptPaidActivation() },
+                    onRefreshCooldown = { viewModel.refreshActivationCooldown() },
+                    onOpenFreeActivationSupport = { navController.navigate(Routes.DRAWER_SUPPORT_FREE_AI) },
+                    onOpenSupport = { navController.navigate(Routes.DRAWER_SUPPORT) },
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -675,12 +725,38 @@ fun PlanYarApp(
                         .then(if (isAssistantExpanded) Modifier else Modifier.statusBarsPadding())
                         .padding(top = sheetTopOffset)
                 ) {
-                    AssistantScreen(
-                        messages = assistantState.messages,
-                        isThinking = assistantState.isThinking,
-                        userName = state.preferences.userName,
-                        goals = state.goals,
-                        todayTasks = state.activities.filter { !it.isArchived && it.dateEpochDay == state.selectedEpochDay },
+                    if (!activationState.isActivated) {
+                        Tak1ActivationScreen(
+                            activationState = activationState,
+                            billingAvailability = viewModel.billingAvailability,
+                            feedbackMessage = activationFeedback,
+                            isFeedbackError = isActivationFeedbackError,
+                            onSubmitCode = { phone, code -> viewModel.submitActivationCode(phone, code) },
+                            onAttemptPaidPurchase = { viewModel.attemptPaidActivation() },
+                            onRefreshCooldown = { viewModel.refreshActivationCooldown() },
+                            onOpenFreeActivationSupport = {
+                                isAssistantExpanded = false
+                                showAssistantSheet = false
+                                navController.navigate(Routes.DRAWER_SUPPORT_FREE_AI)
+                            },
+                            onOpenSupport = {
+                                isAssistantExpanded = false
+                                showAssistantSheet = false
+                                navController.navigate(Routes.DRAWER_SUPPORT)
+                            },
+                            onBack = {
+                                isAssistantExpanded = false
+                                showAssistantSheet = false
+                            },
+                            isSheetMode = true
+                        )
+                    } else {
+                        AssistantScreen(
+                            messages = assistantState.messages,
+                            isThinking = assistantState.isThinking,
+                            userName = state.preferences.userName,
+                            goals = state.goals,
+                            todayTasks = state.activities.filter { !it.isArchived && it.dateEpochDay == state.selectedEpochDay },
                         habits = state.habits,
                         sessions = assistantState.sessions,
                         activeSessionId = assistantState.activeSessionId,
@@ -746,14 +822,15 @@ fun PlanYarApp(
                                 "PROFILE_SETTINGS" -> navController.navigate(Routes.SETTINGS)
                             }
                         },
-                        onBack = {
-                            if (isAssistantExpanded) {
-                                isAssistantExpanded = false
-                            } else {
-                                showAssistantSheet = false
+                            onBack = {
+                                if (isAssistantExpanded) {
+                                    isAssistantExpanded = false
+                                } else {
+                                    showAssistantSheet = false
+                                }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }

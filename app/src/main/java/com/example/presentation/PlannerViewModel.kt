@@ -17,7 +17,15 @@ import com.example.data.local.entity.UserMemoryEntity
 import com.example.data.local.entity.WeeklyReviewEntity
 import com.example.data.preferences.AssistantPersonality
 import com.example.data.preferences.UserPreferencesRepository
+import com.example.data.activation.Tak1ActivationAttemptResult
+import com.example.data.activation.Tak1ActivationRepository
+import com.example.data.activation.Tak1ActivationState
+import com.example.data.activation.Tak1FreeRequestStatus
 import com.example.data.repository.PlannerRepository
+import com.example.domain.activation.Tak1BillingAvailability
+import com.example.domain.activation.Tak1BillingGateway
+import com.example.domain.activation.Tak1PurchaseOutcome
+import com.example.domain.activation.UnconfiguredTak1BillingGateway
 import com.example.domain.assistant.AiAvailabilitySnapshot
 import com.example.domain.assistant.AiInferenceResult
 import com.example.domain.assistant.AssistantSystemStatus
@@ -85,7 +93,9 @@ class PlannerViewModel(
     private val networkMonitor: ServiceAvailabilityProvider? = null,
     private val supportGateway: SupportMessagingGateway = HttpSupportMessagingGateway(defaultBackendUrl),
     private val supabaseRealtimeClient: SupabaseRealtimeClient? = null,
-    private val appContext: Context? = null
+    private val appContext: Context? = null,
+    private val activationRepository: Tak1ActivationRepository? = null,
+    private val billingGateway: Tak1BillingGateway = UnconfiguredTak1BillingGateway()
 ) : ViewModel() {
 
     private val pageSize = 20
@@ -132,6 +142,24 @@ class PlannerViewModel(
 
     private val _showReviewDialog = MutableStateFlow(false)
     val showReviewDialog: StateFlow<Boolean> = _showReviewDialog.asStateFlow()
+
+    val activationState: StateFlow<Tak1ActivationState> = (
+        activationRepository?.activationStateFlow
+            ?: flowOf(Tak1ActivationState(isActivated = true))
+        ).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = Tak1ActivationState(isActivated = activationRepository == null)
+    )
+
+    private val _activationFeedbackMessage = MutableStateFlow<String?>(null)
+    val activationFeedbackMessage: StateFlow<String?> = _activationFeedbackMessage.asStateFlow()
+
+    private val _isActivationFeedbackError = MutableStateFlow(false)
+    val isActivationFeedbackError: StateFlow<Boolean> = _isActivationFeedbackError.asStateFlow()
+
+    val billingAvailability: Tak1BillingAvailability
+        get() = billingGateway.inspectAvailability()
 
     init {
         viewModelScope.launch {
@@ -1018,6 +1046,10 @@ class PlannerViewModel(
         if (_isAssistantThinking.value || assistantSendJob?.isActive == true) return
         val clientMessageId = explicitClientMessageId ?: UUID.randomUUID().toString()
         assistantSendJob = viewModelScope.launch {
+            if (activationRepository != null && !activationRepository.currentActivationSnapshot().isActivated) {
+                _assistantError.value = "برای استفاده از هوش مصنوعی TAK1، ابتدا اشتراک خود را فعال کنید."
+                return@launch
+            }
             _isAssistantThinking.value = true
             _assistantError.value = null
             _lastFailedInput.value = null
@@ -1111,6 +1143,10 @@ class PlannerViewModel(
         note: String
     ) {
         viewModelScope.launch {
+            if (activationRepository != null && !activationRepository.currentActivationSnapshot().isActivated) {
+                _feedback.emit(ActionFeedback.Error("برای استفاده از هوش مصنوعی، ابتدا اشتراک TAK1 را فعال کنید."))
+                return@launch
+            }
             _isAssistantThinking.value = true
             try {
                 val params = JSONObject().apply {
@@ -1151,6 +1187,10 @@ class PlannerViewModel(
         note: String
     ) {
         viewModelScope.launch {
+            if (activationRepository != null && !activationRepository.currentActivationSnapshot().isActivated) {
+                _feedback.emit(ActionFeedback.Error("برای استفاده از هوش مصنوعی، ابتدا اشتراک TAK1 را فعال کنید."))
+                return@launch
+            }
             _isAssistantThinking.value = true
             try {
                 val today = JalaliCalendar.todayEpochDay()
@@ -1184,6 +1224,10 @@ class PlannerViewModel(
 
     fun generateWeeklyReview() {
         viewModelScope.launch {
+            if (activationRepository != null && !activationRepository.currentActivationSnapshot().isActivated) {
+                _feedback.emit(ActionFeedback.Error("برای استفاده از هوش مصنوعی، ابتدا اشتراک TAK1 را فعال کنید."))
+                return@launch
+            }
             _isAssistantThinking.value = true
             try {
                 val res = conversationEngine.weeklyReviewEngine.generateWeeklyReview(
@@ -2207,6 +2251,79 @@ class PlannerViewModel(
         _supportErrorMessage.value = null
     }
 
+    // TAK1 Offline Digital-Signature AI Activation Actions
+    fun submitActivationCode(rawPhone: String, rawCode: String) {
+        val repo = activationRepository ?: return
+        viewModelScope.launch {
+            when (val res = repo.attemptActivation(rawPhone = rawPhone, rawCode = rawCode)) {
+                is Tak1ActivationAttemptResult.Activated -> {
+                    _isActivationFeedbackError.value = false
+                    _activationFeedbackMessage.value = res.message
+                    _feedback.emit(ActionFeedback.Success(res.message))
+                }
+                is Tak1ActivationAttemptResult.CooldownActive -> {
+                    _isActivationFeedbackError.value = true
+                    _activationFeedbackMessage.value = res.message
+                }
+                is Tak1ActivationAttemptResult.Failed -> {
+                    _isActivationFeedbackError.value = true
+                    _activationFeedbackMessage.value = res.reason
+                }
+            }
+        }
+    }
+
+    fun refreshActivationCooldown() {
+        activationRepository?.refreshCooldown()
+    }
+
+    fun clearActivationFeedback() {
+        _activationFeedbackMessage.value = null
+    }
+
+    fun attemptPaidActivation(phoneOrReference: String = "") {
+        viewModelScope.launch {
+            when (val outcome = billingGateway.startPermanentPurchase(phoneOrReference)) {
+                is Tak1PurchaseOutcome.NotConfigured -> {
+                    _isActivationFeedbackError.value = true
+                    _activationFeedbackMessage.value = outcome.message
+                    _feedback.emit(ActionFeedback.Error(outcome.message))
+                }
+                is Tak1PurchaseOutcome.Failed -> {
+                    _isActivationFeedbackError.value = true
+                    _activationFeedbackMessage.value = outcome.errorMessage
+                }
+                is Tak1PurchaseOutcome.Cancelled -> {
+                    _isActivationFeedbackError.value = true
+                    _activationFeedbackMessage.value = outcome.reason
+                }
+                is Tak1PurchaseOutcome.PendingGatewayVerification -> {
+                    _isActivationFeedbackError.value = false
+                    _activationFeedbackMessage.value = "در حال انتظار برای تأیید تراکنش از درگاه پرداخت..."
+                }
+                is Tak1PurchaseOutcome.VerifiedSuccess -> {
+                    // Only reached when a real server-verified billing gateway exists
+                    _isActivationFeedbackError.value = false
+                    _activationFeedbackMessage.value = "تراکنش با موفقیت تأیید شد."
+                }
+            }
+        }
+    }
+
+    fun recordFreeRequestEmailPrepared(fullName: String, phone: String) {
+        val repo = activationRepository ?: return
+        viewModelScope.launch {
+            repo.recordFreeRequestPrepared(fullName = fullName, phone = phone)
+        }
+    }
+
+    fun updateFreeRequestStatus(status: Tak1FreeRequestStatus) {
+        val repo = activationRepository ?: return
+        viewModelScope.launch {
+            repo.updateFreeRequestStatus(status)
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         supabaseRealtimeClient?.disconnect()
@@ -2232,7 +2349,9 @@ class PlannerViewModel(
                         networkMonitor = app.networkMonitor,
                         supportGateway = app.supportGateway,
                         supabaseRealtimeClient = app.supabaseRealtimeClient,
-                        appContext = app.applicationContext
+                        appContext = app.applicationContext,
+                        activationRepository = app.activationRepository,
+                        billingGateway = app.billingGateway
                     ) as T
                 }
             }

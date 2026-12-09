@@ -13,7 +13,7 @@ enum class Tak1ActivationType(val code: String, val persianLabel: String) {
 
 enum class Tak1FreeRequestStatus(val code: String, val persianLabel: String) {
     NOT_SUBMITTED("NOT_SUBMITTED", "درخواست هنوز ثبت نشده است."),
-    EMAIL_READY("EMAIL_READY", "ایمیل برای ارسال آماده است."),
+    EMAIL_READY("EMAIL_READY", "در انتظار ارسال توسط کاربر"),
     WAITING_OWNER_REVIEW("WAITING_OWNER_REVIEW", "منتظر بررسی مالک TAK1."),
     APPROVED("APPROVED", "درخواست تأیید شد."),
     REJECTED("REJECTED", "درخواست رد شد."),

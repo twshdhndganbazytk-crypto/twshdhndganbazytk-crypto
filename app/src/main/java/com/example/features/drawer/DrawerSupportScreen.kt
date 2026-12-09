@@ -1,8 +1,6 @@
 package com.example.features.drawer
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -19,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -30,13 +29,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -51,27 +51,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
-import com.example.components.FormOutlinedInput
 import com.example.components.SubScreenTopBar
 import com.example.data.activation.Tak1ActivationState
 import com.example.data.activation.Tak1FreeRequestStatus
-import com.example.features.activation.Tak1RedBankConfig
 import com.example.ui.theme.DarkBackground
 import com.example.ui.theme.DarkDivider
 import com.example.ui.theme.DarkSurface
@@ -82,29 +79,19 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarningOrange
-import com.example.utilities.PersianTextUtils
 import kotlinx.coroutines.delay
 
 object Tak1ContactConfig {
-    const val SUPPORT_EMAIL = Tak1RedBankConfig.OWNER_EMAIL
-    const val EMAIL_SUBJECT = "درخواست پشتیبانی همراه تک۱"
-    const val EITAA_URL = "https://eitaa.com/Tosedahndeantk1"
+    const val SUPPORT_EMAIL = Tak1SupportContactHelper.SUPPORT_EMAIL
+    const val EMAIL_SUBJECT = Tak1SupportContactHelper.GENERAL_EMAIL_SUBJECT
+    const val EITAA_ID = Tak1SupportContactHelper.EITAA_ID
+    const val EITAA_URL = Tak1SupportContactHelper.EITAA_URL
 
-    fun buildInitialMessageBody(versionName: String = BuildConfig.VERSION_NAME): String {
-        val persianVersion = PersianTextUtils.toPersianDigits(versionName)
-        return """
-سلام، وقت بخیر
-
-من از کاربران برنامه همراه تک۱ هستم و برای دریافت پشتیبانی پیام می‌دهم.
-
-موضوع درخواست:
-توضیحات:
-
-نسخه برنامه: $persianVersion
-
-با تشکر
-""".trimIndent()
-    }
+    fun buildInitialMessageBody(versionName: String = BuildConfig.VERSION_NAME): String =
+        Tak1SupportContactHelper.buildCategoryMessageBody(
+            category = Tak1ContactCategory.GENERAL_SUPPORT,
+            versionName = versionName
+        )
 }
 
 @Composable
@@ -117,27 +104,71 @@ fun DrawerSupportScreen(
     onOpenActivationScreen: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     val accent = LocalAccentTheme.current
 
     BackHandler(onBack = onBack)
 
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
+    var isFeedbackWarning by remember { mutableStateOf(false) }
 
     LaunchedEffect(feedbackMessage) {
         if (feedbackMessage != null) {
-            delay(2800L)
+            delay(3200L)
             feedbackMessage = null
+            isFeedbackWarning = false
         }
     }
 
-    // Option 2: Free AI Activation Request Form State (preserved when initialTab == 1)
-    var unlockName by remember { mutableStateOf("") }
-    var unlockPhone by remember { mutableStateOf("") }
-    var unlockError by remember { mutableStateOf<String?>(null) }
+    var selectedCategory by rememberSaveable { mutableStateOf(Tak1ContactCategory.GENERAL_SUPPORT) }
+    var editableMessageText by rememberSaveable {
+        mutableStateOf(
+            Tak1SupportContactHelper.buildCategoryMessageBody(Tak1ContactCategory.GENERAL_SUPPORT)
+        )
+    }
+    var emailNotInstalledMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    val eitaaInstalled = remember(context) { Tak1SupportContactHelper.isEitaaInstalled(context) }
 
-    val preparedTemplateText = remember { Tak1ContactConfig.buildInitialMessageBody() }
-    var editableMessageText by remember { mutableStateOf(preparedTemplateText) }
+    fun triggerEmailFor(subject: String, body: String) {
+        when (
+            Tak1SupportContactHelper.launchEmailClient(
+                context = context,
+                email = Tak1ContactConfig.SUPPORT_EMAIL,
+                subject = subject,
+                body = body
+            )
+        ) {
+            EmailLaunchOutcome.Opened -> {
+                emailNotInstalledMessage = null
+                isFeedbackWarning = false
+                feedbackMessage = "برنامه ایمیل باز شد. لطفاً پس از بررسی دکمه ارسال را بزنید."
+            }
+            EmailLaunchOutcome.NoEmailAppInstalled -> {
+                Tak1SupportContactHelper.copyToClipboard(context, "متن پشتیبانی همراه تک۱", body)
+                emailNotInstalledMessage =
+                    "برنامه ایمیل روی گوشی نصب نیست. متن پیام در کلیپ‌بورد کپی شد؛ می‌توانید برنامه ایمیل نصب کنید یا از طریق ایتا ارسال نمایید."
+                isFeedbackWarning = true
+                feedbackMessage = "برنامه ایمیلی یافت نشد؛ متن پیام در کلیپ‌بورد کپی شد."
+            }
+        }
+    }
+
+    fun triggerEitaaFor(body: String) {
+        Tak1SupportContactHelper.copyToClipboard(context, "متن پشتیبانی همراه تک۱", body)
+        when (Tak1SupportContactHelper.launchEitaaSupport(context, Tak1ContactConfig.EITAA_URL)) {
+            EitaaLaunchOutcome.OpenedInEitaa -> {
+                isFeedbackWarning = false
+                feedbackMessage = "متن کپی شد؛ پس از ورود به گفت‌وگوی ایتا، متن را Paste و ارسال کنید."
+            }
+            EitaaLaunchOutcome.OpenedInBrowser -> {
+                isFeedbackWarning = true
+                feedbackMessage = "برنامه ایتا نصب نیست؛ لینک پشتیبانی در مرورگر باز می‌شود (متن کپی شد)."
+            }
+            EitaaLaunchOutcome.Failed -> {
+                isFeedbackWarning = true
+                feedbackMessage = "متن کپی شد. لطفاً لینک ${Tak1ContactConfig.EITAA_URL} را در ایتا یا مرورگر باز کنید."
+            }
+        }
+    }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Column(
@@ -153,17 +184,18 @@ fun DrawerSupportScreen(
                 onBack = onBack
             )
 
-            // Feedback Banner (e.g. copied to clipboard)
+            // Feedback Banner
             AnimatedVisibility(
                 visible = feedbackMessage != null,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
                 feedbackMessage?.let { msg ->
+                    val bannerColor = if (isFeedbackWarning) WarningOrange else SuccessGreen
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = SuccessGreen.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.45f)),
+                        color = bannerColor.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, bannerColor.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -175,15 +207,15 @@ fun DrawerSupportScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Check,
+                                imageVector = if (isFeedbackWarning) Icons.Filled.Info else Icons.Filled.Check,
                                 contentDescription = null,
-                                tint = SuccessGreen,
+                                tint = bannerColor,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = msg,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = SuccessGreen,
+                                color = bannerColor,
                                 fontWeight = FontWeight.Medium
                             )
                         }
@@ -191,83 +223,106 @@ fun DrawerSupportScreen(
                 }
             }
 
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .testTag("contact_lazy_column"),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                if (initialTab == 1) {
-                    // Backward-compatible free activation request form (when navigated via initialTab = 1)
-                    item {
-                        FreeAiRequestSection(
-                            activationState = activationState,
-                            unlockName = unlockName,
-                            unlockPhone = unlockPhone,
-                            unlockError = unlockError,
-                            accentColor = accent.primary,
-                            onNameChange = { unlockName = it },
-                            onPhoneChange = { unlockPhone = it },
-                            onSubmit = {
-                                if (unlockName.isBlank() || unlockPhone.isBlank()) {
-                                    unlockError = "لطفاً نام و شماره موبایل را وارد نمایید."
-                                } else {
-                                    unlockError = null
-                                    onRecordFreeRequestPrepared(unlockName.trim(), unlockPhone.trim())
-                                    feedbackMessage = "درخواست شما با موفقیت ثبت شد."
-                                }
-                            },
-                            onOpenActivationScreen = onOpenActivationScreen
-                        )
-                    }
-                } else {
-                    // Method 1: Email Card
+            if (initialTab == 1) {
+                FreeActivationRequestFlow(
+                    activationState = activationState,
+                    onRecordFreeRequestPrepared = onRecordFreeRequestPrepared,
+                    onOpenActivationScreen = onOpenActivationScreen,
+                    onFeedbackBanner = { msg ->
+                        isFeedbackWarning = false
+                        feedbackMessage = msg
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .testTag("contact_lazy_column"),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    // Method 1 (Primary): Email Card
                     item {
                         EmailContactCard(
                             supportEmail = Tak1ContactConfig.SUPPORT_EMAIL,
-                            emailSubject = Tak1ContactConfig.EMAIL_SUBJECT,
+                            emailSubject = selectedCategory.emailSubject,
                             messageBody = editableMessageText,
-                            onMessageChange = { editableMessageText = it },
+                            emailNotInstalledMessage = emailNotInstalledMessage,
                             accentPrimary = accent.primary,
                             onCopyEmail = {
-                                clipboard.setText(AnnotatedString(Tak1ContactConfig.SUPPORT_EMAIL))
+                                Tak1SupportContactHelper.copyToClipboard(
+                                    context,
+                                    "آدرس ایمیل پشتیبانی همراه تک۱",
+                                    Tak1ContactConfig.SUPPORT_EMAIL
+                                )
+                                isFeedbackWarning = false
                                 feedbackMessage = "آدرس ایمیل پشتیبانی در کلیپ‌بورد کپی شد ✓"
                             },
                             onOpenEmail = {
-                                val success = launchEmailApp(
-                                    context = context,
-                                    email = Tak1ContactConfig.SUPPORT_EMAIL,
-                                    subject = Tak1ContactConfig.EMAIL_SUBJECT,
+                                triggerEmailFor(
+                                    subject = selectedCategory.emailSubject,
                                     body = editableMessageText
                                 )
-                                if (!success) {
-                                    clipboard.setText(AnnotatedString(editableMessageText))
-                                    feedbackMessage = "برنامه ایمیلی یافت نشد؛ متن پیام در کلیپ‌بورد کپی شد."
-                                }
                             }
                         )
                     }
 
-                    // Method 2: Eitaa Card
+                    // Method 2 (Secondary / Alternative): Eitaa Card
                     item {
                         EitaaContactCard(
+                            eitaaId = Tak1ContactConfig.EITAA_ID,
                             destinationUrl = Tak1ContactConfig.EITAA_URL,
+                            eitaaInstalled = eitaaInstalled,
                             messageBody = editableMessageText,
                             accentPrimary = accent.primary,
                             accentSecondary = accent.secondary,
                             onCopyText = {
-                                clipboard.setText(AnnotatedString(editableMessageText))
+                                Tak1SupportContactHelper.copyToClipboard(
+                                    context,
+                                    "متن پیام پشتیبانی همراه تک۱",
+                                    editableMessageText
+                                )
+                                isFeedbackWarning = false
                                 feedbackMessage = "متن پیام در کلیپ‌بورد کپی شد ✓"
                             },
                             onOpenEitaa = {
-                                clipboard.setText(AnnotatedString(editableMessageText))
-                                feedbackMessage = "متن کپی شد؛ در حال انتقال به پیام‌رسان ایتا..."
-                                launchUrl(context, Tak1ContactConfig.EITAA_URL)
+                                triggerEitaaFor(editableMessageText)
                             },
                             onShareMessage = {
-                                shareTextViaAndroid(context, editableMessageText)
+                                Tak1SupportContactHelper.sharePlainText(
+                                    context = context,
+                                    subject = selectedCategory.emailSubject,
+                                    text = editableMessageText
+                                )
+                            }
+                        )
+                    }
+
+                    // Two preserved Contact Us options: 1. گزارش مشکلات  2. درخواست بازگشایی
+                    item {
+                        PreservedContactOptionsSection(
+                            selectedCategory = selectedCategory,
+                            accentPrimary = accent.primary,
+                            accentSecondary = accent.secondary,
+                            onSelectCategoryForEmail = { category ->
+                                selectedCategory = category
+                                val body = Tak1SupportContactHelper.buildCategoryMessageBody(category)
+                                editableMessageText = body
+                                triggerEmailFor(subject = category.emailSubject, body = body)
+                            },
+                            onSelectCategoryForEitaa = { category ->
+                                selectedCategory = category
+                                val body = Tak1SupportContactHelper.buildCategoryMessageBody(category)
+                                editableMessageText = body
+                                triggerEitaaFor(body)
+                            },
+                            onSelectCategoryDraft = { category ->
+                                selectedCategory = category
+                                editableMessageText = Tak1SupportContactHelper.buildCategoryMessageBody(category)
+                                isFeedbackWarning = false
+                                feedbackMessage = "متن پیش‌نویس «${category.title}» آماده شد."
                             }
                         )
                     }
@@ -282,7 +337,7 @@ private fun EmailContactCard(
     supportEmail: String,
     emailSubject: String,
     messageBody: String,
-    onMessageChange: (String) -> Unit,
+    emailNotInstalledMessage: String?,
     accentPrimary: Color,
     onCopyEmail: () -> Unit,
     onOpenEmail: () -> Unit
@@ -290,18 +345,16 @@ private fun EmailContactCard(
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = DarkSurface,
-        border = BorderStroke(1.dp, DarkDivider),
+        border = BorderStroke(1.5.dp, accentPrimary.copy(alpha = 0.55f)),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onOpenEmail)
             .testTag("contact_email_card")
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Header
+            // Header with Primary Method Badge
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -311,7 +364,7 @@ private fun EmailContactCard(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(accentPrimary.copy(alpha = 0.16f)),
+                        .background(accentPrimary.copy(alpha = 0.18f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -322,7 +375,24 @@ private fun EmailContactCard(
                     )
                 }
 
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(accentPrimary.copy(alpha = 0.2f))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .testTag("email_primary_badge")
+                    ) {
+                        Text(
+                            text = "روش اصلی",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accentPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                     Text(
                         text = "ارتباط از طریق ایمیل",
                         style = MaterialTheme.typography.titleMedium,
@@ -330,7 +400,7 @@ private fun EmailContactCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "ارسال مستقیم ایمیل به تیم پشتیبانی همراه تک۱",
+                        text = "روش اولویت‌دار و مستقیم برای ارتباط با تیم پشتیبانی همراه تک۱",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -372,7 +442,9 @@ private fun EmailContactCard(
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, DarkDivider),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(36.dp).testTag("copy_email_button")
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("copy_email_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.ContentCopy,
@@ -430,7 +502,36 @@ private fun EmailContactCard(
                 }
             }
 
-            // Action Button
+            if (!emailNotInstalledMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = WarningOrange.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("email_missing_guide_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.WarningAmber,
+                            contentDescription = null,
+                            tint = WarningOrange,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = emailNotInstalledMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WarningOrange
+                        )
+                    }
+                }
+            }
+
+            // Primary Action Button
             Button(
                 onClick = onOpenEmail,
                 colors = ButtonDefaults.buttonColors(
@@ -461,7 +562,9 @@ private fun EmailContactCard(
 
 @Composable
 private fun EitaaContactCard(
+    eitaaId: String,
     destinationUrl: String,
+    eitaaInstalled: Boolean,
     messageBody: String,
     accentPrimary: Color,
     accentSecondary: Color,
@@ -475,15 +578,13 @@ private fun EitaaContactCard(
         border = BorderStroke(1.dp, DarkDivider),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onOpenEitaa)
             .testTag("contact_eitaa_card")
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Header
+            // Header with Secondary / Alternative Badge
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -493,7 +594,7 @@ private fun EitaaContactCard(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(accentSecondary.copy(alpha = 0.16f)),
+                        .background(accentSecondary.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -504,7 +605,24 @@ private fun EitaaContactCard(
                     )
                 }
 
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(DarkSurfaceElevated)
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .testTag("eitaa_secondary_badge")
+                    ) {
+                        Text(
+                            text = "روش جایگزین",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                     Text(
                         text = "ارتباط از طریق ایتا",
                         style = MaterialTheme.typography.titleMedium,
@@ -512,7 +630,7 @@ private fun EitaaContactCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "گفتگو با پشتیبانی در پیام‌رسان ایتا یا مرورگر",
+                        text = "روش فرعی گفتگو با پشتیبانی در پیام‌رسان ایتا یا مرورگر",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -521,7 +639,7 @@ private fun EitaaContactCard(
 
             HorizontalDivider(color = DarkDivider, thickness = 1.dp)
 
-            // Link info
+            // Support ID & Link info
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = DarkSurfaceElevated,
@@ -535,11 +653,15 @@ private fun EitaaContactCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
-                            text = "لینک مقصد پشتیبانی:",
+                            text = "شناسه پشتیبانی ایتا: $eitaaId",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
+                            color = accentSecondary,
+                            fontWeight = FontWeight.SemiBold
                         )
                         Text(
                             text = destinationUrl,
@@ -554,7 +676,9 @@ private fun EitaaContactCard(
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, DarkDivider),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(36.dp).testTag("copy_eitaa_text_button")
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("copy_eitaa_text_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.ContentCopy,
@@ -565,6 +689,22 @@ private fun EitaaContactCard(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("کپی متن", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
                     }
+                }
+            }
+
+            if (!eitaaInstalled) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = DarkSurfaceElevated,
+                    border = BorderStroke(1.dp, DarkDivider),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "برنامه ایتا نصب نیست؛ لینک پشتیبانی در مرورگر باز می‌شود.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
                 }
             }
 
@@ -598,12 +738,9 @@ private fun EitaaContactCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Button(
+                OutlinedButton(
                     onClick = onOpenEitaa,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accentPrimary,
-                        contentColor = Color.White
-                    ),
+                    border = BorderStroke(1.dp, accentSecondary.copy(alpha = 0.65f)),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -613,12 +750,14 @@ private fun EitaaContactCard(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                         contentDescription = null,
+                        tint = accentSecondary,
                         modifier = Modifier.size(17.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "ورود به گفت‌وگوی ایتا",
                         style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
@@ -636,7 +775,7 @@ private fun EitaaContactCard(
                     Icon(
                         imageVector = Icons.Filled.Share,
                         contentDescription = null,
-                        tint = accentSecondary,
+                        tint = accentPrimary,
                         modifier = Modifier.size(17.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
@@ -654,137 +793,168 @@ private fun EitaaContactCard(
 }
 
 @Composable
-private fun FreeAiRequestSection(
-    activationState: Tak1ActivationState,
-    unlockName: String,
-    unlockPhone: String,
-    unlockError: String?,
-    accentColor: Color,
-    onNameChange: (String) -> Unit,
-    onPhoneChange: (String) -> Unit,
-    onSubmit: () -> Unit,
-    onOpenActivationScreen: () -> Unit
+private fun PreservedContactOptionsSection(
+    selectedCategory: Tak1ContactCategory,
+    accentPrimary: Color,
+    accentSecondary: Color,
+    onSelectCategoryForEmail: (Tak1ContactCategory) -> Unit,
+    onSelectCategoryForEitaa: (Tak1ContactCategory) -> Unit,
+    onSelectCategoryDraft: (Tak1ContactCategory) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("contact_preserved_options_section"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "گزینه‌های اختصاصی ارتباط با ما",
+            style = MaterialTheme.typography.titleSmall,
+            color = TextPrimary,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+
+        // Option 1: گزارش مشکلات
+        PreservedContactOptionCard(
+            category = Tak1ContactCategory.BUG_REPORT,
+            icon = Icons.Filled.BugReport,
+            isSelected = selectedCategory == Tak1ContactCategory.BUG_REPORT,
+            accentPrimary = accentPrimary,
+            accentSecondary = accentSecondary,
+            cardTag = "contact_option_bug_report",
+            emailButtonTag = "bug_report_email_button",
+            eitaaButtonTag = "bug_report_eitaa_button",
+            onSelectDraft = { onSelectCategoryDraft(Tak1ContactCategory.BUG_REPORT) },
+            onSendViaEmail = { onSelectCategoryForEmail(Tak1ContactCategory.BUG_REPORT) },
+            onSendViaEitaa = { onSelectCategoryForEitaa(Tak1ContactCategory.BUG_REPORT) }
+        )
+
+        // Option 2: درخواست بازگشایی
+        PreservedContactOptionCard(
+            category = Tak1ContactCategory.REOPEN_REQUEST,
+            icon = Icons.Filled.LockOpen,
+            isSelected = selectedCategory == Tak1ContactCategory.REOPEN_REQUEST,
+            accentPrimary = accentPrimary,
+            accentSecondary = accentSecondary,
+            cardTag = "contact_option_reopen_request",
+            emailButtonTag = "reopen_request_email_button",
+            eitaaButtonTag = "reopen_request_eitaa_button",
+            onSelectDraft = { onSelectCategoryDraft(Tak1ContactCategory.REOPEN_REQUEST) },
+            onSendViaEmail = { onSelectCategoryForEmail(Tak1ContactCategory.REOPEN_REQUEST) },
+            onSendViaEitaa = { onSelectCategoryForEitaa(Tak1ContactCategory.REOPEN_REQUEST) }
+        )
+    }
+}
+
+@Composable
+private fun PreservedContactOptionCard(
+    category: Tak1ContactCategory,
+    icon: ImageVector,
+    isSelected: Boolean,
+    accentPrimary: Color,
+    accentSecondary: Color,
+    cardTag: String,
+    emailButtonTag: String,
+    eitaaButtonTag: String,
+    onSelectDraft: () -> Unit,
+    onSendViaEmail: () -> Unit,
+    onSendViaEitaa: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = DarkSurface,
-        border = BorderStroke(1.dp, DarkDivider),
-        modifier = Modifier.fillMaxWidth()
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) accentPrimary.copy(alpha = 0.65f) else DarkDivider
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onSelectDraft)
+            .testTag(cardTag)
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = "ثبت اطلاعات فعال‌سازی رایگان",
-                style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "نام و شماره موبایل ثبت‌نام‌شده در ردبانک را وارد نمایید.",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary
-            )
-
-            FormOutlinedInput(
-                value = unlockName,
-                onValueChange = onNameChange,
-                label = "نام و نام خانوادگی",
-                testTag = "unlock_name_input"
-            )
-
-            FormOutlinedInput(
-                value = unlockPhone,
-                onValueChange = onPhoneChange,
-                label = "شماره موبایل",
-                testTag = "unlock_phone_input"
-            )
-
-            if (!unlockError.isNullOrBlank()) {
-                Text(
-                    text = unlockError,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-
-            Button(
-                onClick = onSubmit,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = accentColor,
-                    contentColor = Color.White
-                ),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("unlock_submit_button")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("ثبت درخواست", fontWeight = FontWeight.Bold)
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(accentPrimary.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = category.title,
+                        tint = accentPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = category.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = category.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
             }
 
-            if (activationState.isActivated) {
-                OutlinedButton(
-                    onClick = onOpenActivationScreen,
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onSendViaEmail,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accentPrimary,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag(emailButtonTag)
                 ) {
-                    Text("ورود به صفحه اشتراک")
+                    Icon(
+                        imageVector = Icons.Filled.Email,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("ارسال با ایمیل", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                }
+
+                OutlinedButton(
+                    onClick = onSendViaEitaa,
+                    border = BorderStroke(1.dp, accentSecondary.copy(alpha = 0.55f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag(eitaaButtonTag)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Chat,
+                        contentDescription = null,
+                        tint = accentSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("ارسال با ایتا", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                 }
             }
         }
-    }
-}
-
-private fun launchEmailApp(
-    context: Context,
-    email: String,
-    subject: String,
-    body: String
-): Boolean {
-    val mailtoUri = Uri.parse(
-        "mailto:$email" +
-            "?subject=" + Uri.encode(subject) +
-            "&body=" + Uri.encode(body)
-    )
-    val intent = Intent(Intent.ACTION_SENDTO, mailtoUri)
-    return runCatching {
-        context.startActivity(intent)
-        true
-    }.getOrElse {
-        // Fallback with chooser
-        runCatching {
-            val fallback = Intent(Intent.ACTION_SEND).apply {
-                type = "message/rfc822"
-                putExtra(Intent.EXTRA_EMAIL, arrayOf(email))
-                putExtra(Intent.EXTRA_SUBJECT, subject)
-                putExtra(Intent.EXTRA_TEXT, body)
-            }
-            context.startActivity(Intent.createChooser(fallback, "ارسال ایمیل پشتیبانی"))
-            true
-        }.getOrDefault(false)
-    }
-}
-
-private fun launchUrl(context: Context, url: String) {
-    runCatching {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        context.startActivity(intent)
-    }
-}
-
-private fun shareTextViaAndroid(context: Context, text: String) {
-    runCatching {
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, Tak1ContactConfig.EMAIL_SUBJECT)
-            putExtra(Intent.EXTRA_TEXT, text)
-        }
-        val chooser = Intent.createChooser(intent, "ارسال پیام پشتیبانی همراه تک۱").apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        context.startActivity(chooser)
     }
 }

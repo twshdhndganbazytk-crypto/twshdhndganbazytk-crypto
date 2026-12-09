@@ -10,8 +10,10 @@ import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.ResolveInfo
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -63,7 +65,7 @@ class Tak1ContactUsTest {
     }
 
     @Test
-    fun contactUsScreen_displaysEmailPrimaryEitaaSecondaryAndPreservedBugAndReopenOptions() {
+    fun contactUsScreen_displaysOnlyTwoMainCardsWithTwoRequestOptionsInsideEach() {
         var backClicked = false
 
         composeTestRule.setContent {
@@ -79,58 +81,48 @@ class Tak1ContactUsTest {
         composeTestRule.onNodeWithTag("drawer_support_screen").assertIsDisplayed()
         composeTestRule.onNodeWithText("ارتباط با ما").assertIsDisplayed()
 
-        // Assert Method 1: Email Card (Primary)
+        // No 3rd standalone options section exists on the main screen
+        composeTestRule.onNodeWithTag("contact_preserved_options_section").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("contact_option_bug_report").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("contact_option_reopen_request").assertDoesNotExist()
+
+        // Card 1 (Primary): Email with Gmail logo & 2 embedded options
         composeTestRule.onNodeWithTag("contact_email_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("contact_gmail_logo", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("ارتباط از طریق ایمیل").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("email_primary_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithText("روش اصلی ارتباط با پشتیبانی").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("email_primary_badge", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("روش اصلی").assertIsDisplayed()
         composeTestRule.onNodeWithText("twshdhndganbazytk@gmail.com").assertIsDisplayed()
-        composeTestRule.onNodeWithText("درخواست پشتیبانی همراه تک۱").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("contact_lazy_column").performScrollToNode(hasTestTag("open_email_button"))
-        composeTestRule.onNodeWithTag("open_email_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("copy_email_button").assertIsDisplayed()
 
-        // Assert Method 2: Eitaa Card (Secondary / Alternative)
+        composeTestRule.onNodeWithTag("contact_lazy_column").performScrollToNode(hasTestTag("email_bug_report_option"))
+        composeTestRule.onNodeWithTag("email_bug_report_option").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("contact_lazy_column").performScrollToNode(hasTestTag("email_free_ai_unlock_option"))
+        composeTestRule.onNodeWithTag("email_free_ai_unlock_option").assertIsDisplayed()
+
+        // Card 2 (Secondary): Eitaa with Eitaa logo & 2 embedded options
         composeTestRule.onNodeWithTag("contact_lazy_column").performScrollToNode(hasTestTag("contact_eitaa_card"))
         composeTestRule.onNodeWithTag("contact_eitaa_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("contact_eitaa_logo", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("ارتباط از طریق ایتا").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("eitaa_secondary_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithText("روش جایگزین ارتباط با پشتیبانی").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("eitaa_secondary_badge", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("روش جایگزین").assertIsDisplayed()
         composeTestRule.onNodeWithText("شناسه پشتیبانی ایتا: Tosedahndeantk1").assertIsDisplayed()
         composeTestRule.onNodeWithText("https://eitaa.com/Tosedahndeantk1").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("contact_lazy_column").performScrollToNode(hasTestTag("open_eitaa_button"))
-        composeTestRule.onNodeWithTag("open_eitaa_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("share_eitaa_text_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("copy_eitaa_text_button").assertIsDisplayed()
 
-        // Assert the two preserved options exist separately: گزارش مشکلات & درخواست بازگشایی
-        composeTestRule.onNodeWithTag("contact_lazy_column")
-            .performScrollToNode(hasTestTag("contact_option_bug_report"))
-        composeTestRule.onNodeWithTag("contact_option_bug_report").assertIsDisplayed()
-        composeTestRule.onNodeWithText(Tak1ContactCategory.BUG_REPORT.title).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("bug_report_email_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("bug_report_eitaa_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("contact_lazy_column").performScrollToNode(hasTestTag("eitaa_bug_report_option"))
+        composeTestRule.onNodeWithTag("eitaa_bug_report_option").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("contact_lazy_column").performScrollToNode(hasTestTag("eitaa_free_ai_unlock_option"))
+        composeTestRule.onNodeWithTag("eitaa_free_ai_unlock_option").assertIsDisplayed()
 
-        composeTestRule.onNodeWithTag("contact_lazy_column")
-            .performScrollToNode(hasTestTag("contact_option_reopen_request"))
-        composeTestRule.onNodeWithTag("contact_option_reopen_request").assertIsDisplayed()
-        composeTestRule.onNodeWithText(Tak1ContactCategory.REOPEN_REQUEST.title).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("reopen_request_email_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("reopen_request_eitaa_button").assertIsDisplayed()
-
-        // Test copying email to clipboard
+        // Test copying email address to clipboard cleanly
         composeTestRule.onNodeWithTag("contact_lazy_column").performScrollToNode(hasTestTag("copy_email_button"))
         composeTestRule.onNodeWithTag("copy_email_button").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("contact_feedback_banner").assertIsDisplayed()
         composeTestRule.onNodeWithText("آدرس ایمیل پشتیبانی در کلیپ‌بورد کپی شد ✓").assertIsDisplayed()
-
-        // Test copying eitaa text to clipboard
-        composeTestRule.onNodeWithTag("contact_lazy_column").performScrollToNode(hasTestTag("copy_eitaa_text_button"))
-        composeTestRule.onNodeWithTag("copy_eitaa_text_button").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("contact_feedback_banner").assertIsDisplayed()
-        composeTestRule.onNodeWithText("متن پیام در کلیپ‌بورد کپی شد ✓").assertIsDisplayed()
 
         // Assert back navigation button exists and operates cleanly
         composeTestRule.onNodeWithTag("subscreen_back_button").performClick()
@@ -155,12 +147,12 @@ class Tak1ContactUsTest {
             }
         }
 
-        composeTestRule.onNodeWithTag("unlock_name_input").performTextInput("کاربر تک۱")
+        composeTestRule.onNodeWithTag("unlock_name_input").performTextInput("علی رضایی")
         composeTestRule.onNodeWithTag("unlock_phone_input").performTextInput("09123456789")
         composeTestRule.onNodeWithTag("unlock_submit_button").performClick()
         composeTestRule.waitForIdle()
 
-        assertEquals("کاربر تک۱", recordedName)
+        assertEquals("علی رضایی", recordedName)
         assertEquals("09123456789", recordedPhone)
         // Method chooser dialog must open without auto-selecting either method
         composeTestRule.onNodeWithTag("send_method_chooser_dialog").assertIsDisplayed()
@@ -468,7 +460,52 @@ class Tak1ContactUsTest {
     }
 
     @Test
-    fun preservedBugReportAndReopenOptions_sendThroughEmailAndEitaa() {
+    fun path1_emailBugReport_opensPrefilledEmailAndHandlesMissingEmailApp() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val shadowPm = shadowOf(context.packageManager)
+        val shadowApp = shadowOf(context)
+
+        composeTestRule.setContent {
+            PlanYarTheme {
+                DrawerSupportScreen(onBack = {}, initialTab = 0)
+            }
+        }
+
+        // Case A: No email app installed -> copies bug report text and shows missing-app guide
+        composeTestRule.onNodeWithTag("contact_lazy_column").performScrollToNode(hasTestTag("email_bug_report_option"))
+        composeTestRule.onNodeWithTag("email_bug_report_option").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("email_missing_guide_banner").assertIsDisplayed()
+
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+        assertTrue(copied.contains("مشکل فنی"))
+
+        // Case B: Email app installed -> launches mailto with Bug Report subject & body
+        val emailComponent = ComponentName("com.example.mail", "com.example.mail.ComposeActivity")
+        shadowPm.addActivityIfNotPresent(emailComponent)
+        shadowPm.addIntentFilterForActivity(
+            emailComponent,
+            IntentFilter(Intent.ACTION_SENDTO).apply {
+                addDataScheme("mailto")
+                addCategory(Intent.CATEGORY_DEFAULT)
+            }
+        )
+
+        composeTestRule.onNodeWithTag("email_bug_report_option").performClick()
+        composeTestRule.waitForIdle()
+
+        val intent = shadowApp.nextStartedActivity
+        assertNotNull(intent)
+        assertEquals(Intent.ACTION_SENDTO, intent.action)
+        val uri = intent.dataString.orEmpty()
+        assertTrue(uri.startsWith("mailto:twshdhndganbazytk@gmail.com"))
+        assertTrue(uri.contains(Uri.encode("گزارش مشکل همراه تک۱")))
+        assertTrue(uri.contains(Uri.encode("بخش دارای مشکل:")))
+    }
+
+    @Test
+    fun path2_emailFreeAiUnlock_opensPrefilledEmailWithSubjectAndReadyTemplate() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val shadowPm = shadowOf(context.packageManager)
         val shadowApp = shadowOf(context)
@@ -483,6 +520,40 @@ class Tak1ContactUsTest {
             }
         )
 
+        composeTestRule.setContent {
+            PlanYarTheme {
+                DrawerSupportScreen(
+                    onBack = {},
+                    initialTab = 0,
+                    activationState = com.example.data.activation.Tak1ActivationState(
+                        freeRequestName = "علی کریمی",
+                        freeRequestPhone = "09123456789"
+                    )
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("contact_lazy_column").performScrollToNode(hasTestTag("email_free_ai_unlock_option"))
+        composeTestRule.onNodeWithTag("email_free_ai_unlock_option").performClick()
+        composeTestRule.waitForIdle()
+
+        val intent = shadowApp.nextStartedActivity
+        assertNotNull(intent)
+        assertEquals(Intent.ACTION_SENDTO, intent.action)
+        val uri = intent.dataString.orEmpty()
+        assertTrue(uri.startsWith("mailto:twshdhndganbazytk@gmail.com"))
+        assertTrue(uri.contains(Uri.encode("درخواست بازگشایی رایگان هوش مصنوعی همراه تک۱")))
+        assertTrue(uri.contains(Uri.encode("علی کریمی")))
+        assertTrue(uri.contains(Uri.encode("09123456789")))
+        assertTrue(uri.contains(Uri.encode("نوع درخواست: بازگشایی رایگان هوش مصنوعی")))
+    }
+
+    @Test
+    fun path3_eitaaBugReport_copiesBugTextAndOpensSupportUrl() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val shadowPm = shadowOf(context.packageManager)
+        val shadowApp = shadowOf(context)
+
         val browserComp = ComponentName("com.android.chrome", "com.google.android.apps.chrome.Main")
         shadowPm.addActivityIfNotPresent(browserComp)
         shadowPm.addIntentFilterForActivity(
@@ -496,35 +567,115 @@ class Tak1ContactUsTest {
 
         composeTestRule.setContent {
             PlanYarTheme {
+                DrawerSupportScreen(onBack = {}, initialTab = 0)
+            }
+        }
+
+        composeTestRule.onNodeWithTag("contact_lazy_column").performScrollToNode(hasTestTag("eitaa_bug_report_option"))
+        composeTestRule.onNodeWithTag("eitaa_bug_report_option").performClick()
+        composeTestRule.waitForIdle()
+
+        val eitaaIntent = shadowApp.nextStartedActivity
+        assertNotNull(eitaaIntent)
+        assertEquals(Intent.ACTION_VIEW, eitaaIntent.action)
+        assertEquals("https://eitaa.com/Tosedahndeantk1", eitaaIntent.dataString)
+
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+        assertTrue(copied.contains("مشکل فنی"))
+        assertTrue(copied.contains("شرح دقیق مشکل و مراحل بروز خطا:"))
+    }
+
+    @Test
+    fun path4_eitaaFreeAiUnlock_copiesUnlockTextAndOpensEitaaSupportDirectWhenInstalled() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val shadowPm = shadowOf(context.packageManager)
+        val shadowApp = shadowOf(context)
+
+        val eitaaPkg = Tak1SupportContactHelper.EITAA_PACKAGE_NAME
+        val eitaaComp = ComponentName(eitaaPkg, "$eitaaPkg.LaunchActivity")
+        val pkgInfo = PackageInfo().apply {
+            packageName = eitaaPkg
+            applicationInfo = ApplicationInfo().apply { packageName = eitaaPkg }
+        }
+        shadowPm.installPackage(pkgInfo)
+        shadowPm.addActivityIfNotPresent(eitaaComp)
+        shadowPm.addIntentFilterForActivity(
+            eitaaComp,
+            IntentFilter(Intent.ACTION_VIEW).apply {
+                addDataScheme("https")
+                addCategory(Intent.CATEGORY_DEFAULT)
+                addCategory(Intent.CATEGORY_BROWSABLE)
+            }
+        )
+
+        composeTestRule.setContent {
+            PlanYarTheme {
                 DrawerSupportScreen(
                     onBack = {},
-                    initialTab = 0
+                    initialTab = 0,
+                    activationState = com.example.data.activation.Tak1ActivationState(
+                        freeRequestName = "رضا محمدی",
+                        freeRequestPhone = "09351112233"
+                    )
                 )
             }
         }
 
-        // Send Bug Report via Email
-        composeTestRule.onNodeWithTag("contact_lazy_column").performScrollToNode(hasTestTag("bug_report_email_button"))
-        composeTestRule.onNodeWithTag("bug_report_email_button").performClick()
+        composeTestRule.onNodeWithTag("contact_lazy_column").performScrollToNode(hasTestTag("eitaa_free_ai_unlock_option"))
+        composeTestRule.onNodeWithTag("eitaa_free_ai_unlock_option").performClick()
         composeTestRule.waitForIdle()
 
-        val bugEmailIntent = shadowApp.nextStartedActivity
-        assertNotNull(bugEmailIntent)
-        assertEquals(Intent.ACTION_SENDTO, bugEmailIntent.action)
-        assertTrue(bugEmailIntent.dataString.orEmpty().contains(Uri.encode(Tak1ContactCategory.BUG_REPORT.emailSubject)))
-
-        // Send Reopen Request via Eitaa
-        composeTestRule.onNodeWithTag("contact_lazy_column").performScrollToNode(hasTestTag("reopen_request_eitaa_button"))
-        composeTestRule.onNodeWithTag("reopen_request_eitaa_button").performClick()
-        composeTestRule.waitForIdle()
-
-        val reopenEitaaIntent = shadowApp.nextStartedActivity
-        assertNotNull(reopenEitaaIntent)
-        assertEquals(Intent.ACTION_VIEW, reopenEitaaIntent.action)
-        assertEquals(Tak1ContactConfig.EITAA_URL, reopenEitaaIntent.dataString)
+        val eitaaIntent = shadowApp.nextStartedActivity
+        assertNotNull(eitaaIntent)
+        assertEquals(Intent.ACTION_VIEW, eitaaIntent.action)
+        assertEquals(eitaaPkg, eitaaIntent.`package`)
+        assertEquals("https://eitaa.com/Tosedahndeantk1", eitaaIntent.dataString)
 
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-        assertTrue(copied.contains("درخواست بازگشایی"))
+        assertTrue(copied.contains("درخواست بازگشایی رایگان هوش مصنوعی"))
+        assertTrue(copied.contains("رضا محمدی"))
+        assertTrue(copied.contains("09351112233"))
+    }
+
+    @Test
+    fun contactUsLogos_preserveOriginal1254x1254QualityEqualOneToOneSizingAndCardOrdering() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+
+        // Verify bundled PNG drawable resources keep full 1254x1254 resolution & 1:1 aspect ratio
+        val gmailBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeResource(context.resources, R.drawable.logo_contact_gmail, gmailBounds)
+        assertEquals(1254, gmailBounds.outWidth)
+        assertEquals(1254, gmailBounds.outHeight)
+
+        val eitaaBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeResource(context.resources, R.drawable.logo_contact_eitaa, eitaaBounds)
+        assertEquals(1254, eitaaBounds.outWidth)
+        assertEquals(1254, eitaaBounds.outHeight)
+
+        composeTestRule.setContent {
+            PlanYarTheme {
+                DrawerSupportScreen(onBack = {}, initialTab = 0)
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        val emailCardBounds = composeTestRule.onNodeWithTag("contact_email_card").getUnclippedBoundsInRoot()
+        val gmailLogoBounds = composeTestRule.onNodeWithTag("contact_gmail_logo", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val gmailW = gmailLogoBounds.right.value - gmailLogoBounds.left.value
+        val gmailH = gmailLogoBounds.bottom.value - gmailLogoBounds.top.value
+        assertEquals(gmailW, gmailH, 0.5f)
+        assertTrue(gmailW >= 48f)
+
+        composeTestRule.onNodeWithTag("contact_lazy_column").performScrollToNode(hasTestTag("contact_eitaa_card"))
+        val eitaaCardBounds = composeTestRule.onNodeWithTag("contact_eitaa_card").getUnclippedBoundsInRoot()
+        assertTrue(emailCardBounds.top < eitaaCardBounds.top)
+
+        val eitaaLogoBounds = composeTestRule.onNodeWithTag("contact_eitaa_logo", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val eitaaW = eitaaLogoBounds.right.value - eitaaLogoBounds.left.value
+        val eitaaH = eitaaLogoBounds.bottom.value - eitaaLogoBounds.top.value
+        assertEquals(eitaaW, eitaaH, 0.5f)
+        assertEquals(gmailW, eitaaW, 0.5f)
     }
 }

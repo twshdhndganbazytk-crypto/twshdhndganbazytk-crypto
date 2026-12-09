@@ -146,6 +146,7 @@ data class ReminderEntity(
     val message: String,
     val hour: Int,
     val minute: Int,
+    val second: Int = 0,
     val epochDay: Long,
     val isRepeatingDaily: Boolean = false,
     val isEnabled: Boolean = true,
@@ -356,3 +357,31 @@ data class SupportMessageEntity(
     val deliveredAt: Long? = null,
     val readAt: Long? = null
 )
+
+@Entity(
+    tableName = "purchase_receipts",
+    indices = [
+        Index(value = ["uniquePurchaseKey"], unique = true),
+        Index("verifiedAtMillis")
+    ]
+)
+data class PurchaseReceiptEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val uniquePurchaseKey: String,
+    val internalReceiptId: String = "",
+    val productId: String,
+    val productName: String,
+    val purchaseTypeLabel: String,
+    val orderId: String? = null,
+    val purchaseToken: String? = null,
+    val purchaseTimeMillis: Long? = null,
+    val amountDisplay: String? = null,
+    val currencyDisplay: String? = null,
+    val storeName: String = "مایکت",
+    val statusLabel: String = "پرداخت موفق و تأییدشده",
+    val developerPayload: String? = null,
+    val originalJson: String = "",
+    val signature: String = "",
+    val verifiedAtMillis: Long = System.currentTimeMillis()
+)
+

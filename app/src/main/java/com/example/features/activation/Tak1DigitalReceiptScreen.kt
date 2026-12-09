@@ -1,17 +1,22 @@
 package com.example.features.activation
 
-import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +27,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -30,343 +34,569 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.example.data.activation.Tak1ActivationState
+import com.example.R
+import com.example.domain.activation.Tak1VerifiedPurchaseReceipt
 import com.example.ui.theme.DangerRed
-import com.example.ui.theme.DarkBackground
-import com.example.ui.theme.DarkDivider
-import com.example.ui.theme.DarkSurface
-import com.example.ui.theme.DarkSurfaceElevated
-import com.example.ui.theme.LocalAccentTheme
 import com.example.ui.theme.SuccessGreen
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import java.io.File
-import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.example.ui.theme.Tak1LuxuryColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.PI
 
 @Composable
 fun Tak1DigitalReceiptScreen(
-    activationState: Tak1ActivationState,
-    onBack: () -> Unit
+    receipt: Tak1VerifiedPurchaseReceipt?,
+    usePersianDigits: Boolean = true,
+    onBack: () -> Unit,
+    onReturnToApp: () -> Unit = onBack
 ) {
     val context = LocalContext.current
-    val accent = LocalAccentTheme.current
+    BackHandler(onBack = onBack)
 
-    val transition = rememberInfiniteTransition(label = "receipt_glow")
-    val glowAlpha by transition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glowAlpha"
-    )
+    var actionFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
-    val dateFormatted = remember(activationState.activatedAtEpochSeconds) {
-        val sec = activationState.activatedAtEpochSeconds ?: (System.currentTimeMillis() / 1000L)
-        val sdf = SimpleDateFormat("yyyy/MM/dd - HH:mm", Locale("fa"))
-        sdf.format(Date(sec * 1000L))
+    val safCreateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("image/png")
+    ) { targetUri ->
+        val activeReceipt = receipt ?: return@rememberLauncherForActivityResult
+        if (targetUri != null) {
+            val ok = Tak1ReceiptImageRenderer.writeReceiptToSafUri(context, targetUri, activeReceipt, usePersianDigits)
+            actionFeedback = if (ok) {
+                "تصویر رسید با موفقیت ذخیره شد ✓" to false
+            } else {
+                "ذخیره تصویر رسید ناموفق بود." to true
+            }
+        }
     }
 
-    val orderId = activationState.activatedPhone ?: "TAK1-MVKZ-${System.currentTimeMillis().toString().takeLast(6)}"
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DarkBackground)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-            .testTag("digital_receipt_screen"),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        // Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 600.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "رسید رسمی خرید درون‌برنامه‌ای",
-                style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f)
+    val animationsEnabled = remember(context) {
+        val scale = runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
             )
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("receipt_back_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "بازگشت",
-                    tint = TextPrimary
+        }.getOrDefault(1f)
+        scale > 0f
+    }
+
+    // 10-stage finite sequenced Compose animations (energy-efficient; respects reduced motion)
+    val screenFade = remember { Animatable(if (animationsEnabled) 0f else 1f) }
+    val centerGlowAlpha = remember { Animatable(if (animationsEnabled) 0f else 1f) }
+    val ringSweepProgress = remember { Animatable(if (animationsEnabled) 0f else 1f) }
+    val checkPathProgress = remember { Animatable(if (animationsEnabled) 0f else 1f) }
+    val particlesAlpha = remember { Animatable(if (animationsEnabled) 0f else 1f) }
+    val shimmerPulse = remember { Animatable(0f) }
+
+    var showTitleAndSubtitle by remember { mutableStateOf(!animationsEnabled) }
+    var showCardContainer by remember { mutableStateOf(!animationsEnabled) }
+    var visibleRowCount by remember { mutableIntStateOf(if (animationsEnabled) 0 else 64) }
+    var showSealStamp by remember { mutableStateOf(!animationsEnabled) }
+    var showActionButtons by remember { mutableStateOf(!animationsEnabled) }
+
+    val rows = remember(receipt, usePersianDigits) {
+        if (receipt == null) emptyList() else Tak1ReceiptDisplayRows.buildRows(receipt, usePersianDigits)
+    }
+
+    LaunchedEffect(receipt?.uniquePurchaseKey, animationsEnabled) {
+        if (!animationsEnabled) {
+            screenFade.snapTo(1f)
+            centerGlowAlpha.snapTo(1f)
+            ringSweepProgress.snapTo(1f)
+            checkPathProgress.snapTo(1f)
+            particlesAlpha.snapTo(1f)
+            showTitleAndSubtitle = true
+            showCardContainer = true
+            visibleRowCount = rows.size
+            showSealStamp = true
+            showActionButtons = true
+            return@LaunchedEffect
+        }
+
+        // 1. Dark-screen fade-in
+        screenFade.animateTo(1f, animationSpec = tween(240, easing = FastOutSlowInEasing))
+        // 2. Golden light appears in center
+        centerGlowAlpha.animateTo(1f, animationSpec = tween(220, easing = FastOutSlowInEasing))
+        // 3. Glowing circular gold success ring forms
+        ringSweepProgress.animateTo(1f, animationSpec = tween(280, easing = FastOutSlowInEasing))
+        // 4. Green checkmark draws into view
+        checkPathProgress.animateTo(1f, animationSpec = tween(300, easing = FastOutSlowInEasing))
+        // 5. Fine golden particles appear around the success symbol + gentle finite settle pulse
+        particlesAlpha.animateTo(1f, animationSpec = tween(200))
+        launch {
+            shimmerPulse.animateTo(
+                targetValue = (2 * PI).toFloat(),
+                animationSpec = tween(durationMillis = 1600, easing = LinearEasing)
+            )
+        }
+        // 6. Success title & subtitle slide/fade into view
+        showTitleAndSubtitle = true
+        delay(90)
+        // 7. Receipt card smoothly rises from bottom
+        showCardContainer = true
+        delay(90)
+        // 8. Receipt information rows appear sequentially
+        for (i in 1..rows.size) {
+            delay(40)
+            visibleRowCount = i
+        }
+        delay(70)
+        // 9. Golden permanent-purchase confirmation seal appears
+        showSealStamp = true
+        delay(70)
+        // 10. Final action buttons animate into view
+        showActionButtons = true
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Tak1LuxuryColors.DeepObsidian,
+                            Color(0xFF0E111A),
+                            Tak1LuxuryColors.DeepObsidian
+                        )
+                    )
+                )
+                .alpha(screenFade.value)
+        ) {
+            // Subtle background sweeping gold ribbons (static GPU-friendly Canvas)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val stroke = Stroke(width = 2.dp.toPx())
+                drawArc(
+                    brush = Brush.linearGradient(
+                        listOf(Color.Transparent, Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.25f), Color.Transparent)
+                    ),
+                    startAngle = 195f,
+                    sweepAngle = 150f,
+                    useCenter = false,
+                    topLeft = Offset(-size.width * 0.2f, -40.dp.toPx()),
+                    size = Size(size.width * 1.4f, 180.dp.toPx()),
+                    style = stroke
+                )
+                drawArc(
+                    brush = Brush.linearGradient(
+                        listOf(Color.Transparent, Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.22f), Color.Transparent)
+                    ),
+                    startAngle = 15f,
+                    sweepAngle = 150f,
+                    useCenter = false,
+                    topLeft = Offset(-size.width * 0.2f, size.height - 130.dp.toPx()),
+                    size = Size(size.width * 1.4f, 170.dp.toPx()),
+                    style = stroke
                 )
             }
-        }
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 600.dp)
-                .weight(1f),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Animated Success Badge
-            item {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(vertical = 12.dp)
-                ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .testTag("digital_receipt_screen"),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Tak1StudioBrandHeader(
+                    onBack = onBack,
+                    modifier = Modifier.widthIn(max = 600.dp)
+                )
+
+                if (receipt == null) {
                     Box(
-                        modifier = Modifier.size(80.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(24.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        // Glowing background ring
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .alpha(glowAlpha)
-                                .clip(CircleShape)
-                                .background(SuccessGreen.copy(alpha = 0.25f))
-                        )
                         Surface(
-                            shape = CircleShape,
-                            color = SuccessGreen,
-                            modifier = Modifier.size(60.dp),
-                            shadowElevation = 8.dp
+                            shape = RoundedCornerShape(24.dp),
+                            color = Tak1LuxuryColors.ObsidianCard,
+                            border = BorderStroke(1.dp, Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.35f))
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(32.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Text(
-                        text = "پرداخت با موفقیت انجام شد",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = SuccessGreen,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "خرید دائمی همراه تک۱ فعال شد",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-
-            // Luxury Glassmorphic Receipt Card
-            item {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = DarkSurface,
-                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.4f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("receipt_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        // Header info
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Verified,
-                                    contentDescription = null,
-                                    tint = accent.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = "TAK1 Digital Receipt",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = accent.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = SuccessGreen.copy(alpha = 0.16f)
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Text(
-                                    text = "تأییدشده و معتبر",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SuccessGreen,
+                                    text = "رسید خرید تأییدشده‌ای برای نمایش وجود ندارد.",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Tak1LuxuryColors.SilverPrimary,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    textAlign = TextAlign.Center
                                 )
+                                Text(
+                                    text = "پس از خرید موفق یا بازیابی خرید قبلی از مایکت، رسید دیجیتال اختصاصی همراه تک۱ اینجا نمایش داده می‌شود.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Tak1LuxuryColors.SilverMuted,
+                                    textAlign = TextAlign.Center
+                                )
+                                OutlinedButton(
+                                    onClick = onReturnToApp,
+                                    border = BorderStroke(1.dp, Tak1LuxuryColors.GoldPrimary),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text("بازگشت به برنامه", color = Tak1LuxuryColors.GoldBright)
+                                }
                             }
                         }
-
-                        HorizontalDivider(color = DarkDivider, thickness = 1.dp)
-
-                        // Detail Rows
-                        ReceiptDetailRow(label = "نوع محصول", value = "خرید دائمی (غیرمصرفی)")
-                        ReceiptDetailRow(label = "نام محصول", value = "هوش مصنوعی همراه تک۱")
-                        ReceiptDetailRow(label = "مبلغ پرداختی", value = "۱۵۰٬۰۰۰ تومان")
-                        ReceiptDetailRow(label = "تاریخ و ساعت", value = dateFormatted)
-                        ReceiptDetailRow(label = "شناسه سفارش / توکن", value = orderId)
-                        ReceiptDetailRow(label = "فروشگاه رسمی", value = "مایکت (Myket)")
-                        ReceiptDetailRow(label = "وضعیت دسترسی", value = "دائمی و فعال (Permanent)")
-
-                        HorizontalDivider(color = DarkDivider, thickness = 1.dp)
-
-                        Text(
-                            text = "این رسید با امضای دیجیتال معتبر فروشگاه مایکت صادر شده است و حتی پس از نصب مجدد برنامه قابل بازیابی است.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     }
+                    return@CompositionLocalProvider
                 }
-            }
 
-            // Action Buttons (Save, Share, Return)
-            item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .widthIn(max = 600.dp)
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("receipt_scroll_container"),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Button(
-                        onClick = {
-                            shareReceiptText(context, orderId, dateFormatted)
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accent.primary,
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("receipt_share_button")
+                    Tak1SuccessCelebrationHero(
+                        centerGlowAlpha = centerGlowAlpha.value,
+                        ringSweepProgress = ringSweepProgress.value,
+                        checkPathProgress = checkPathProgress.value,
+                        particlesAlpha = particlesAlpha.value,
+                        shimmerPulse = shimmerPulse.value
+                    )
+
+                    AnimatedVisibility(
+                        visible = showTitleAndSubtitle,
+                        enter = fadeIn(tween(260)) + slideInVertically { it / 3 }
                     ) {
-                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("اشتراک‌گذاری رسید", fontWeight = FontWeight.Bold)
+                        Tak1SuccessBannerPill()
                     }
 
-                    OutlinedButton(
-                        onClick = onBack,
-                        border = BorderStroke(1.dp, DarkDivider),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("receipt_return_button")
+                    AnimatedVisibility(
+                        visible = showCardContainer,
+                        enter = fadeIn(tween(300)) + slideInVertically { it / 3 }
                     ) {
-                        Text("بازگشت به صفحه اصلی", color = TextPrimary, fontWeight = FontWeight.Medium)
+                        Surface(
+                            shape = RoundedCornerShape(26.dp),
+                            color = Tak1LuxuryColors.ObsidianCard,
+                            border = BorderStroke(
+                                1.25.dp,
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        Tak1LuxuryColors.GoldBright.copy(alpha = 0.8f),
+                                        Tak1LuxuryColors.GoldDeep.copy(alpha = 0.5f),
+                                        Tak1LuxuryColors.SilverPrimary.copy(alpha = 0.4f)
+                                    )
+                                )
+                            ),
+                            shadowElevation = 12.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("receipt_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                // Receipt Card Top Header: Emblem + Official Receipt Title + Laurel Confirmation Seal
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Tak1LuxuryColors.DeepObsidian,
+                                        border = BorderStroke(1.2.dp, Tak1LuxuryColors.GoldPrimary)
+                                    ) {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.ic_planyar_foreground_1795788398189),
+                                            contentDescription = "لوگوی همراه تک۱",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(54.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .testTag("receipt_brand_logo")
+                                        )
+                                    }
+
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(horizontal = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = "رسید دیجیتال خرید دائمی همراه تک۱",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = Tak1LuxuryColors.SilverPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Text(
+                                            text = "تراکنش تأییدشده مایکت",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Tak1LuxuryColors.GoldBright,
+                                            fontWeight = FontWeight.SemiBold,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = showSealStamp,
+                                        enter = scaleIn(
+                                            initialScale = 0.72f,
+                                            animationSpec = spring(dampingRatio = 0.65f)
+                                        ) + fadeIn()
+                                    ) {
+                                        Tak1GoldenLaurelSeal()
+                                    }
+                                }
+
+                                // Inner Black-and-Gold Details Table
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = Tak1LuxuryColors.DeepObsidian.copy(alpha = 0.85f),
+                                    border = BorderStroke(1.dp, Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.3f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("receipt_rows_card")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        rows.forEachIndexed { idx, row ->
+                                            AnimatedVisibility(
+                                                visible = idx < visibleRowCount,
+                                                enter = fadeIn(tween(180)) + slideInVertically { it / 2 }
+                                            ) {
+                                                Column {
+                                                    Tak1ReceiptInfoRowItem(row = row)
+                                                    if (idx < rows.lastIndex) {
+                                                        HorizontalDivider(
+                                                            color = Tak1LuxuryColors.HairlineBorder,
+                                                            thickness = 0.7.dp
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(
+                                    color = Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.25f),
+                                    thickness = 1.dp
+                                )
+
+                                // Required Bottom Confirmation Footer
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = "از اعتماد شما به همراه تک۱ سپاسگزاریم.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Tak1LuxuryColors.SilverPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "خرید شما با موفقیت تأیید شد.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Tak1LuxuryColors.GoldBright,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (actionFeedback != null) {
+                        val (msg, isError) = actionFeedback!!
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isError) DangerRed.copy(alpha = 0.16f) else SuccessGreen.copy(alpha = 0.16f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isError) DangerRed.copy(alpha = 0.5f) else SuccessGreen.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("receipt_action_feedback")
+                        ) {
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isError) DangerRed else SuccessGreen,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+
+                    // Stage 10: Bottom 3 Luxury Action Buttons (Return / Save [Gold Centerpiece] / Share)
+                    AnimatedVisibility(
+                        visible = showActionButtons,
+                        enter = fadeIn(tween(240)) + slideInVertically { it / 2 }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp, bottom = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = onReturnToApp,
+                                border = BorderStroke(1.dp, Tak1LuxuryColors.SilverPrimary.copy(alpha = 0.35f)),
+                                shape = RoundedCornerShape(24.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("receipt_return_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Home,
+                                    contentDescription = null,
+                                    tint = Tak1LuxuryColors.SilverPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "بازگشت به برنامه",
+                                    color = Tak1LuxuryColors.SilverPrimary,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    when (val saveOutcome = Tak1ReceiptImageRenderer.saveReceiptToMediaStore(context, receipt, usePersianDigits)) {
+                                        is ReceiptSaveOutcome.SavedToGallery -> {
+                                            actionFeedback = "رسید با موفقیت در گالری ذخیره شد (${saveOutcome.displayPath}) ✓" to false
+                                        }
+                                        is ReceiptSaveOutcome.RequiresSafDestination -> {
+                                            safCreateLauncher.launch(saveOutcome.suggestedFileName)
+                                        }
+                                        is ReceiptSaveOutcome.Failed -> {
+                                            actionFeedback = saveOutcome.reason to true
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Tak1LuxuryColors.GoldPrimary,
+                                    contentColor = Tak1LuxuryColors.DeepObsidian
+                                ),
+                                shape = RoundedCornerShape(24.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .weight(1.1f)
+                                    .height(50.dp)
+                                    .testTag("receipt_save_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "ذخیره رسید",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        val intent = Tak1ReceiptImageRenderer.prepareShareReceiptIntent(context, receipt, usePersianDigits)
+                                        context.startActivity(Intent.createChooser(intent, "اشتراک‌گذاری رسید دیجیتال همراه تک۱"))
+                                    }.onFailure {
+                                        actionFeedback = "امکان اشتراک‌گذاری فایل رسید فراهم نشد." to true
+                                    }
+                                },
+                                border = BorderStroke(1.dp, Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.65f)),
+                                shape = RoundedCornerShape(24.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("receipt_share_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Share,
+                                    contentDescription = null,
+                                    tint = Tak1LuxuryColors.GoldBright,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "اشتراک‌گذاری",
+                                    color = Tak1LuxuryColors.GoldBright,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ReceiptDetailRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = TextPrimary,
-            fontWeight = FontWeight.SemiSideBoldOrBold()
-        )
-    }
-}
-
-private fun FontWeight.Companion.SemiSideBoldOrBold(): FontWeight = FontWeight.Bold
-
-private fun shareReceiptText(context: Context, orderId: String, date: String) {
-    val shareText = """
-        |🧾 رسید رسمی خرید درون‌برنامه‌ای همراه تک۱
-        |----------------------------------------
-        | نام محصول: هوش مصنوعی همراه تک۱
-        | نوع محصول: خرید دائمی (Non-Consumable)
-        | مبلغ: ۱۵۰٬۰۰۰ تومان
-        | تاریخ: $date
-        | شناسه پیگیری: $orderId
-        | فروشگاه: مایکت
-        | وضعیت: دائمی و فعال ✓
-        |----------------------------------------
-    """.trimMargin()
-
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, "رسید خرید همراه تک۱")
-        putExtra(Intent.EXTRA_TEXT, shareText)
-    }
-    runCatching {
-        context.startActivity(Intent.createChooser(intent, "اشتراک‌گذاری رسید"))
     }
 }

@@ -197,3 +197,18 @@ data class AccentThemeTokens(
 val WarningOrange = Color(0xFFE89138)
 val DangerRed = Color(0xFFE05D5D)
 val SuccessGreen = Color(0xFF49C78A)
+
+object Tak1LuxuryColors {
+    val DeepObsidian = Color(0xFF090A0F)
+    val ObsidianCard = Color(0xFF11131B)
+    val ObsidianElevated = Color(0xFF181B26)
+    val ObsidianGlass = Color(0xCC161923)
+    val GoldPrimary = Color(0xFFD9AE56)
+    val GoldBright = Color(0xFFF5D88B)
+    val GoldDeep = Color(0xFF8C6924)
+    val SilverPrimary = Color(0xFFE4E7EE)
+    val SilverMuted = Color(0xFFA2A8B8)
+    val HairlineBorder = Color(0x33E4E7EE)
+    val SubtleGoldGlow = Color(0x40D9AE56)
+}
+

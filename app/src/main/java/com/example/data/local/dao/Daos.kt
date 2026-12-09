@@ -18,6 +18,7 @@ import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.HabitLogEntity
 import com.example.data.local.entity.IdempotencyRecordEntity
 import com.example.data.local.entity.NoteEntity
+import com.example.data.local.entity.PurchaseReceiptEntity
 import com.example.data.local.entity.ReminderEntity
 import com.example.data.local.entity.RoutineEntity
 import com.example.data.local.entity.RoutineStepEntity
@@ -515,3 +516,25 @@ interface SupportMessageDao {
     @Query("UPDATE support_messages SET readAt = :readAt WHERE conversationId = :conversationId AND isFromUser = 0 AND readAt IS NULL")
     suspend fun markAdminRepliesReadLocally(conversationId: Long, readAt: Long)
 }
+
+@Dao
+interface PurchaseReceiptDao {
+    @Query("SELECT * FROM purchase_receipts ORDER BY COALESCE(purchaseTimeMillis, verifiedAtMillis) DESC, id DESC")
+    fun observeAll(): Flow<List<PurchaseReceiptEntity>>
+
+    @Query("SELECT * FROM purchase_receipts ORDER BY COALESCE(purchaseTimeMillis, verifiedAtMillis) DESC, id DESC")
+    suspend fun getAllOnce(): List<PurchaseReceiptEntity>
+
+    @Query("SELECT * FROM purchase_receipts WHERE uniquePurchaseKey = :uniqueKey LIMIT 1")
+    suspend fun getByUniqueKeyOnce(uniqueKey: String): PurchaseReceiptEntity?
+
+    @Query("SELECT * FROM purchase_receipts ORDER BY COALESCE(purchaseTimeMillis, verifiedAtMillis) DESC, id DESC LIMIT 1")
+    suspend fun getLatestOnce(): PurchaseReceiptEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(receipt: PurchaseReceiptEntity): Long
+
+    @Update
+    suspend fun update(receipt: PurchaseReceiptEntity)
+}
+

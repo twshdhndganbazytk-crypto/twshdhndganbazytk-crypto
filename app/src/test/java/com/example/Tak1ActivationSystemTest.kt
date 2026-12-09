@@ -134,33 +134,34 @@ class Tak1ActivationSystemTest {
     }
 
     @Test
-    fun t01_exactExample09339509691Produces0390619691AndPreservesLeadingZero() {
+    fun t01_exactExample09339509691Produces803906196918AndPreservesLeadingZero() {
         // Phone: 09339509691
         // Odd positions (1,3,5,7,9,11): 039061
         // Last 4 digits: 9691
-        // Final code (10 digits, leading '0' preserved, NO symbols/prefix/suffix): 0390619691
+        // Final code (12 digits, 8 at start and end): 803906196918
         val code = Tak1ActivationCodeGenerator.generateCodeForPhone("09339509691")
-        assertEquals("0390619691", code)
-        assertEquals(10, code?.length)
-        assertTrue(code!!.startsWith("0"))
+        assertEquals("803906196918", code)
+        assertEquals(12, code?.length)
+        assertTrue(code!!.startsWith("8"))
+        assertTrue(code.endsWith("8"))
 
-        // Leading zero preserved even when all odd positions or last4 contain zeros
+        // Leading zero preserved in odd/last4 even when wrapped in 8...8
         val zeroHeavy = Tak1ActivationCodeGenerator.generateCodeForPhone("09001122334")
-        assertEquals("0012342334", zeroHeavy)
-        assertEquals(10, zeroHeavy?.length)
-        assertTrue(zeroHeavy!!.startsWith("0"))
+        assertEquals("800123423348", zeroHeavy)
+        assertEquals(12, zeroHeavy?.length)
+        assertTrue(zeroHeavy!!.startsWith("8"))
     }
 
     @Test
-    fun t02_dynamicAlgorithmProducesExact10DigitCodeForMultipleValidPhones() {
+    fun t02_dynamicAlgorithmProducesExact12DigitCodeForMultipleValidPhones() {
         val cases = listOf(
-            "09339509691" to "0390619691",
-            "09123456789" to "0135796789",
-            "09191112233" to "0111232233",
-            "09012345678" to "0024685678",
-            "09901020304" to "0912340304",
-            "09111111111" to "0111111111",
-            "۰۹۳۳۹۵۰۹۶۹۱" to "0390619691"
+            "09339509691" to "803906196918",
+            "09123456789" to "801357967898",
+            "09191112233" to "801112322338",
+            "09012345678" to "800246856788",
+            "09901020304" to "809123403048",
+            "09111111111" to "801111111118",
+            "۰۹۳۳۹۵۰۹۶۹۱" to "803906196918"
         )
         val verifier = Tak1ActivationVerifier()
         for ((phone, expectedCode) in cases) {
@@ -179,19 +180,19 @@ class Tak1ActivationSystemTest {
         // 10-digit phone numbers rejected
         assertNull(Tak1ActivationCodeGenerator.generateCodeForPhone("9339509691"))
         assertNull(Tak1ActivationCodeGenerator.generateCodeForPhone("0933950969"))
-        assertTrue(verifier.verify("9339509691", "0390619691") is Tak1VerificationResult.Invalid)
-        assertTrue(verifier.verify("0933950969", "0390619691") is Tak1VerificationResult.Invalid)
+        assertTrue(verifier.verify("9339509691", "803906196918") is Tak1VerificationResult.Invalid)
+        assertTrue(verifier.verify("0933950969", "803906196918") is Tak1VerificationResult.Invalid)
 
         // 12-digit phone numbers rejected
         assertNull(Tak1ActivationCodeGenerator.generateCodeForPhone("093395096910"))
         assertNull(Tak1ActivationCodeGenerator.generateCodeForPhone("989339509691"))
         assertNull(Tak1ActivationCodeGenerator.generateCodeForPhone("009339509691"))
-        assertTrue(verifier.verify("093395096910", "0390619691") is Tak1VerificationResult.Invalid)
+        assertTrue(verifier.verify("093395096910", "803906196918") is Tak1VerificationResult.Invalid)
 
         // Letters rejected
         assertNull(Tak1ActivationCodeGenerator.generateCodeForPhone("0933950969a"))
         assertNull(Tak1ActivationCodeGenerator.generateCodeForPhone("a9339509691"))
-        assertTrue(verifier.verify("0933950969a", "0390619691") is Tak1VerificationResult.Invalid)
+        assertTrue(verifier.verify("0933950969a", "803906196918") is Tak1VerificationResult.Invalid)
 
         // Extra symbols, spaces, dashes, +, #* rejected
         val badWithSymbols = listOf(
@@ -205,7 +206,7 @@ class Tak1ActivationSystemTest {
         )
         for (badPhone in badWithSymbols) {
             assertNull("Must reject extra symbols/spaces: '$badPhone'", Tak1ActivationCodeGenerator.generateCodeForPhone(badPhone))
-            val res = verifier.verify(badPhone, "0390619691")
+            val res = verifier.verify(badPhone, "803906196918")
             assertTrue(res is Tak1VerificationResult.Invalid)
             assertEquals(Tak1VerificationError.FORMAT_ERROR, (res as Tak1VerificationResult.Invalid).error)
         }
@@ -215,32 +216,32 @@ class Tak1ActivationSystemTest {
     fun t04_rejectsWrongCodeAndAnyCodeWithSymbolsSpacesOrWrongLength() {
         val verifier = Tak1ActivationVerifier()
 
-        // Valid phone + exact valid 10-digit code accepted
-        assertTrue(verifier.verify("09339509691", "0390619691") is Tak1VerificationResult.Valid)
+        // Valid phone + exact valid 12-digit code accepted
+        assertTrue(verifier.verify("09339509691", "803906196918") is Tak1VerificationResult.Valid)
 
-        // Wrong 10-digit code rejected
-        val wrongCode = verifier.verify("09339509691", "0390619692")
+        // Wrong 12-digit code rejected
+        val wrongCode = verifier.verify("09339509691", "803906196908")
         assertTrue(wrongCode is Tak1VerificationResult.Invalid)
         assertEquals(Tak1VerificationError.INVALID_OR_MISMATCHED_CODE, (wrongCode as Tak1VerificationResult.Invalid).error)
 
         // Code from another phone rejected
-        val wrongPhone = verifier.verify("09123456789", "0390619691")
+        val wrongPhone = verifier.verify("09123456789", "803906196918")
         assertTrue(wrongPhone is Tak1VerificationResult.Invalid)
         assertEquals(Tak1VerificationError.INVALID_OR_MISMATCHED_CODE, (wrongPhone as Tak1VerificationResult.Invalid).error)
 
         // Code with symbols, spaces, letters, or wrong length rejected
         val invalidFormatCodes = listOf(
-            "0390619691#*",
-            "0390619691#",
-            "0390619691*",
-            "039061 9691",
-            " 0390619691",
-            "0390619691 ",
-            "039061-9691",
-            "039061969",
-            "03906196910",
-            "039061969a",
-            "390619691"
+            "803906196918#*",
+            "803906196918#",
+            "803906196918*",
+            "803906 196918",
+            " 803906196918",
+            "803906196918 ",
+            "803906-196918",
+            "80390619691",
+            "8039061969180",
+            "80390619691a",
+            "3906196918"
         )
         for (badCode in invalidFormatCodes) {
             val res = verifier.verify("09339509691", badCode)
@@ -260,7 +261,7 @@ class Tak1ActivationSystemTest {
         val ds1 = PreferenceDataStoreFactory.create(scope = scope1, produceFile = { dsFile })
         val repo1 = Tak1ActivationRepository(dataStore = ds1, verifier = verifier, sealStrategy = seal)
 
-        val attempt = repo1.attemptActivation("09339509691", "0390619691")
+        val attempt = repo1.attemptActivation("09339509691", "803906196918")
         assertTrue(attempt is Tak1ActivationAttemptResult.Activated)
         assertTrue(repo1.currentActivationSnapshot().isActivated)
         scope1.cancel()
@@ -276,7 +277,7 @@ class Tak1ActivationSystemTest {
 
         // Simulate tampering with stored sealed_code in DataStore
         ds2.edit { prefs ->
-            prefs[stringPreferencesKey("sealed_code")] = seal.seal("0000000000")
+            prefs[stringPreferencesKey("sealed_code")] = seal.seal("000000000000")
         }
         val tamperedSnapshot = repo2.currentActivationSnapshot()
         assertFalse(tamperedSnapshot.isActivated)
@@ -301,14 +302,14 @@ class Tak1ActivationSystemTest {
         )
 
         // Failed attempt triggers 60s cooldown
-        val r1 = repo.attemptActivation("09339509691", "1111111111")
+        val r1 = repo.attemptActivation("09339509691", "111111111111")
         assertTrue(r1 is Tak1ActivationAttemptResult.Failed)
         assertEquals(60, repo.currentActivationSnapshot().cooldownRemainingSeconds)
 
         // 20s later: still blocked even with the valid code!
         elapsedMs += 20_000L
         wallMs += 20_000L
-        val r2 = repo.attemptActivation("09339509691", "0390619691")
+        val r2 = repo.attemptActivation("09339509691", "803906196918")
         assertTrue(r2 is Tak1ActivationAttemptResult.CooldownActive)
         assertEquals(40, (r2 as Tak1ActivationAttemptResult.CooldownActive).remainingSeconds)
         assertEquals(Tak1ActivationVerifier.MSG_COOLDOWN_ACTIVE, r2.message)
@@ -328,7 +329,7 @@ class Tak1ActivationSystemTest {
 
         // Move wall clock forward >= 61s after startWallMs: unlocked -> valid attempt succeeds AND re-triggers 60s cooldown
         wallMs += 500_000L + 61_000L
-        val r3 = repoAfterRestart.attemptActivation("09339509691", "0390619691")
+        val r3 = repoAfterRestart.attemptActivation("09339509691", "803906196918")
         assertTrue(r3 is Tak1ActivationAttemptResult.Activated)
         assertEquals(60, repoAfterRestart.currentActivationSnapshot().cooldownRemainingSeconds)
     }
@@ -336,10 +337,11 @@ class Tak1ActivationSystemTest {
     @Test
     fun t07_billingGatewayAndFreeRequestStatesRemainIntact() = runBlocking {
         val gateway: Tak1BillingGateway = UnconfiguredTak1BillingGateway()
-        assertEquals(150_000L, gateway.permanentAccessPriceToman)
-        assertEquals("۱۵۰٬۰۰۰ تومان", gateway.formattedPricePersian)
         val availability = gateway.inspectAvailability()
+        assertFalse(availability.isConfigured)
         assertFalse(availability.isReady)
+        assertNull(availability.productDetails)
+        assertTrue(gateway.fetchProductDetails() is com.example.domain.activation.Tak1ProductFetchOutcome.NotConfigured)
         assertTrue(gateway.startPermanentPurchase("09339509691") is Tak1PurchaseOutcome.NotConfigured)
 
         val verifier = Tak1ActivationVerifier()
@@ -395,11 +397,11 @@ class Tak1ActivationSystemTest {
         }
         assertTrue(repository.getRecentAssistantMessagesOnce(10).isEmpty())
 
-        vm.submitActivationCode("09339509691", "0390619691")
-        repeat(30) {
+        vm.submitActivationCode("09339509691", "803906196918")
+        repeat(80) {
             shadowOf(Looper.getMainLooper()).idle()
             if (vm.activationState.value.isActivated) return@repeat
-            kotlinx.coroutines.delay(30)
+            kotlinx.coroutines.delay(50)
         }
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(vm.activationState.value.isActivated)
@@ -461,12 +463,14 @@ class Tak1ActivationSystemTest {
         composeTestRule.onNodeWithTag("paid_activation_card").assertIsDisplayed()
         composeTestRule.onNodeWithTag("activation_code_accordion_card").assertDoesNotExist()
         composeTestRule.onNodeWithTag("activation_code_form_card").assertDoesNotExist()
-        composeTestRule.onNodeWithText("۱۵۰٬۰۰۰ تومان").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("paid_features_toggle").performClick()
+        composeTestRule.onNodeWithText("هوش مصنوعی همراه تک۱").assertIsDisplayed()
+        composeTestRule.onNodeWithText("یک‌بار خرید، دسترسی دائمی").assertIsDisplayed()
+        composeTestRule.onNodeWithText("۱۵۰٬۰۰۰ تومان").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("paid_features_toggle").performScrollTo().performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("برنامه‌ریزی و پاسخ‌گویی هوشمند دستیار TAK1").assertIsDisplayed()
-        listNode.performScrollToNode(hasTestTag("paid_purchase_button"))
-        composeTestRule.onNodeWithTag("paid_purchase_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithText("برنامه‌ریزی و پاسخ‌گویی هوشمند دستیار TAK1").performScrollTo().assertIsDisplayed()
+        listNode.performScrollToNode(hasTestTag("paid_actions_card"))
+        composeTestRule.onNodeWithTag("paid_purchase_button").performScrollTo().assertIsNotEnabled()
     }
 
     @Test

@@ -22,14 +22,14 @@ enum class Tak1ContactCategory(
         emailSubject = "درخواست پشتیبانی همراه تک۱"
     ),
     BUG_REPORT(
-        title = "گزارش مشکلات",
+        title = "گزارش مشکل",
         subtitle = "اعلام خطا، باگ یا مشکل فنی در بخش‌های مختلف برنامه",
-        emailSubject = "گزارش مشکلات همراه تک۱"
+        emailSubject = "گزارش مشکل همراه تک۱"
     ),
     REOPEN_REQUEST(
-        title = "درخواست بازگشایی",
-        subtitle = "درخواست بررسی مجدد یا بازگشایی دسترسی و پرونده پشتیبانی",
-        emailSubject = "درخواست بازگشایی همراه تک۱"
+        title = "درخواست بازگشایی رایگان هوش مصنوعی",
+        subtitle = "درخواست بررسی و فعال‌سازی رایگان هوش مصنوعی همراه تک۱",
+        emailSubject = "درخواست بازگشایی رایگان هوش مصنوعی همراه تک۱"
     )
 }
 
@@ -65,7 +65,9 @@ object Tak1SupportContactHelper {
 
     fun buildCategoryMessageBody(
         category: Tak1ContactCategory,
-        versionName: String = BuildConfig.VERSION_NAME
+        versionName: String = BuildConfig.VERSION_NAME,
+        applicantName: String = "",
+        applicantPhone: String = ""
     ): String {
         val persianVersion = PersianTextUtils.toPersianDigits(versionName)
         return when (category) {
@@ -98,15 +100,19 @@ object Tak1SupportContactHelper {
             Tak1ContactCategory.REOPEN_REQUEST -> """
 سلام، وقت بخیر
 
-من از کاربران برنامه همراه تک۱ هستم و درخواست بازگشایی و بررسی مجدد موضوع خود را دارم.
+درخواست بازگشایی رایگان هوش مصنوعی برنامه همراه تک۱ را دارم.
 
-نام و نام خانوادگی:
-شماره تماس:
-توضیحات درخواست بازگشایی:
+اطلاعات متقاضی:
+نام و نام خانوادگی: ${applicantName.trim()}
+شماره تماس ۱۱ رقمی: ${applicantPhone.trim()}
+نوع درخواست: بازگشایی رایگان هوش مصنوعی
+
+لطفاً درخواست من را بررسی و نتیجه را اعلام کنید.
 
 نسخه برنامه: $persianVersion
 
 با تشکر
+کاربر همراه تک۱
 """.trimIndent()
         }
     }
@@ -115,11 +121,21 @@ object Tak1SupportContactHelper {
         rawName: String,
         rawPhone: String
     ): FreeActivationValidationResult {
-        val cleanName = rawName.trim().replace(Regex("\\s+"), " ")
+        val normalizedNameRaw = rawName.trim()
+            .replace('ي', 'ی')
+            .replace('ك', 'ک')
+            .replace('ى', 'ی')
+            .replace(Regex("\\s+"), " ")
+
         val nameError = when {
-            cleanName.isBlank() -> "لطفاً نام و نام خانوادگی خود را وارد کنید."
-            cleanName.length < 2 -> "نام و نام خانوادگی باید حداقل ۲ کاراکتر باشد."
-            cleanName.all { it.isDigit() } -> "لطفاً نام و نام خانوادگی معتبر وارد کنید."
+            normalizedNameRaw.isBlank() -> "لطفاً نام و نام خانوادگی خود را وارد کنید."
+            normalizedNameRaw.length < 2 -> "نام و نام خانوادگی باید حداقل ۲ کاراکتر باشد."
+            normalizedNameRaw.length > 80 -> "نام و نام خانوادگی نباید بیش از ۸۰ کاراکتر باشد."
+            normalizedNameRaw.any { ch ->
+                val isLatin = ch in 'a'..'z' || ch in 'A'..'Z'
+                val isDigit = ch in '0'..'9' || ch in '\u06F0'..'\u06F9' || ch in '\u0660'..'\u0669'
+                isLatin || isDigit
+            } -> "لطفاً نام را به زبان فارسی و بدون ارقام یا حروف انگلیسی وارد کنید."
             else -> null
         }
 
@@ -132,7 +148,7 @@ object Tak1SupportContactHelper {
 
         return FreeActivationValidationResult(
             isValid = nameError == null && phoneError == null,
-            normalizedName = cleanName,
+            normalizedName = normalizedNameRaw,
             normalizedPhone = normalizedPhoneDigits.orEmpty(),
             nameError = nameError,
             phoneError = phoneError

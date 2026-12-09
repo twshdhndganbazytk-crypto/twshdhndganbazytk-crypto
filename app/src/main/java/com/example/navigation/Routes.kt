@@ -26,6 +26,7 @@ object Routes {
     const val DRAWER_SUPPORT_FREE_AI = "drawer_support_free_ai"
     const val AI_ACTIVATION = "ai_activation"
     const val DIGITAL_RECEIPT = "digital_receipt"
+    const val PURCHASE_HISTORY = "purchase_history"
     const val GUIDE = "guide"
 
     fun goalForm(goalId: Long? = null): String =

@@ -47,6 +47,7 @@ import com.example.components.PlanYarBottomNavigation
 import com.example.components.PlanYarDrawerSheet
 import com.example.components.QuickCreateBottomSheet
 import com.example.components.ReviewDialog
+import com.example.features.activation.PurchaseHistoryScreen
 import com.example.features.activation.Tak1ActivationScreen
 import com.example.features.activation.Tak1DigitalReceiptScreen
 import com.example.features.activities.ActivitiesScreen
@@ -142,6 +143,21 @@ fun PlanYarApp(
     val activationState by viewModel.activationState.collectAsStateWithLifecycle()
     val activationFeedback by viewModel.activationFeedbackMessage.collectAsStateWithLifecycle()
     val isActivationFeedbackError by viewModel.isActivationFeedbackError.collectAsStateWithLifecycle()
+    val billingAvailability by viewModel.billingUiState.collectAsStateWithLifecycle()
+    val isPurchaseInProgress by viewModel.isPurchaseInProgress.collectAsStateWithLifecycle()
+    val purchaseReceipts by viewModel.purchaseReceipts.collectAsStateWithLifecycle()
+    val selectedReceipt by viewModel.selectedReceipt.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        viewModel.navigateToReceiptEvent.collect { receipt ->
+            viewModel.selectReceiptForViewing(receipt)
+            isAssistantExpanded = false
+            showAssistantSheet = false
+            navController.navigate(Routes.DIGITAL_RECEIPT) {
+                launchSingleTop = true
+            }
+        }
+    }
 
     if (state.isLoading) {
         Box(modifier = Modifier.fillMaxSize().background(DarkBackground))
@@ -204,6 +220,10 @@ fun PlanYarApp(
                             onOpenGuide = {
                                 scope.launch { drawerState.close() }
                                 navController.navigate(Routes.GUIDE)
+                            },
+                            onOpenPurchaseHistory = {
+                                scope.launch { drawerState.close() }
+                                navController.navigate(Routes.PURCHASE_HISTORY)
                             },
                             onOpenDrawerSupport = {
                                 scope.launch { drawerState.close() }
@@ -467,15 +487,23 @@ fun PlanYarApp(
                 if (!activationState.isActivated) {
                     Tak1ActivationScreen(
                         activationState = activationState,
-                        billingAvailability = viewModel.billingAvailability,
+                        billingAvailability = billingAvailability,
                         feedbackMessage = activationFeedback,
                         isFeedbackError = isActivationFeedbackError,
+                        isPurchaseInProgress = isPurchaseInProgress,
                         onSubmitCode = { phone, code -> viewModel.submitActivationCode(phone, code) },
                         onAttemptPaidPurchase = { viewModel.attemptPaidActivation() },
+                        onRetryFetchProduct = { viewModel.refreshBillingProductInfo() },
+                        onRestorePurchases = { viewModel.restorePurchasesFromMyket(openReceiptIfFound = true) },
+                        onOpenPurchaseHistory = { navController.navigate(Routes.PURCHASE_HISTORY) },
                         onRefreshCooldown = { viewModel.refreshActivationCooldown() },
                         onOpenFreeActivationSupport = { navController.navigate(Routes.DRAWER_SUPPORT_FREE_AI) },
                         onOpenSupport = { navController.navigate(Routes.DRAWER_SUPPORT) },
-                        onOpenDigitalReceipt = { navController.navigate(Routes.DIGITAL_RECEIPT) },
+                        onOpenDigitalReceipt = {
+                            val latest = selectedReceipt ?: purchaseReceipts.firstOrNull()
+                            viewModel.selectReceiptForViewing(latest)
+                            navController.navigate(Routes.DIGITAL_RECEIPT)
+                        },
                         onBack = { navController.popBackStack() }
                     )
                 } else {
@@ -600,7 +628,11 @@ fun PlanYarApp(
             composable(Routes.SUPPORT) {
                 DrawerSupportScreen(
                     onBack = { navController.popBackStack() },
-                    initialTab = 0
+                    initialTab = 0,
+                    activationState = activationState,
+                    onRecordFreeRequestPrepared = { name, phone -> viewModel.recordFreeRequestEmailPrepared(name, phone) },
+                    onUpdateFreeRequestStatus = { status -> viewModel.updateFreeRequestStatus(status) },
+                    onOpenActivationScreen = { navController.navigate(Routes.AI_ACTIVATION) }
                 )
             }
 
@@ -635,22 +667,50 @@ fun PlanYarApp(
             composable(Routes.AI_ACTIVATION) {
                 Tak1ActivationScreen(
                     activationState = activationState,
-                    billingAvailability = viewModel.billingAvailability,
+                    billingAvailability = billingAvailability,
                     feedbackMessage = activationFeedback,
                     isFeedbackError = isActivationFeedbackError,
+                    isPurchaseInProgress = isPurchaseInProgress,
                     onSubmitCode = { phone, code -> viewModel.submitActivationCode(phone, code) },
                     onAttemptPaidPurchase = { viewModel.attemptPaidActivation() },
+                    onRetryFetchProduct = { viewModel.refreshBillingProductInfo() },
+                    onRestorePurchases = { viewModel.restorePurchasesFromMyket(openReceiptIfFound = true) },
+                    onOpenPurchaseHistory = { navController.navigate(Routes.PURCHASE_HISTORY) },
                     onRefreshCooldown = { viewModel.refreshActivationCooldown() },
                     onOpenFreeActivationSupport = { navController.navigate(Routes.DRAWER_SUPPORT_FREE_AI) },
                     onOpenSupport = { navController.navigate(Routes.DRAWER_SUPPORT) },
-                    onOpenDigitalReceipt = { navController.navigate(Routes.DIGITAL_RECEIPT) },
+                    onOpenDigitalReceipt = {
+                        val latest = selectedReceipt ?: purchaseReceipts.firstOrNull()
+                        viewModel.selectReceiptForViewing(latest)
+                        navController.navigate(Routes.DIGITAL_RECEIPT)
+                    },
                     onBack = { navController.popBackStack() }
                 )
             }
 
             composable(Routes.DIGITAL_RECEIPT) {
                 Tak1DigitalReceiptScreen(
-                    activationState = activationState,
+                    receipt = selectedReceipt ?: purchaseReceipts.firstOrNull(),
+                    usePersianDigits = state.preferences.usePersianDigits,
+                    onBack = { navController.popBackStack() },
+                    onReturnToApp = {
+                        navController.popBackStack(Routes.MAIN, inclusive = false)
+                    }
+                )
+            }
+
+            composable(Routes.PURCHASE_HISTORY) {
+                PurchaseHistoryScreen(
+                    receipts = purchaseReceipts,
+                    isRestoring = isPurchaseInProgress,
+                    statusMessage = activationFeedback,
+                    isStatusError = isActivationFeedbackError,
+                    usePersianDigits = state.preferences.usePersianDigits,
+                    onOpenReceipt = { receipt ->
+                        viewModel.selectReceiptForViewing(receipt)
+                        navController.navigate(Routes.DIGITAL_RECEIPT)
+                    },
+                    onRestoreFromMyket = { viewModel.restorePurchasesFromMyket(openReceiptIfFound = true) },
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -716,11 +776,19 @@ fun PlanYarApp(
                     if (!activationState.isActivated) {
                         Tak1ActivationScreen(
                             activationState = activationState,
-                            billingAvailability = viewModel.billingAvailability,
+                            billingAvailability = billingAvailability,
                             feedbackMessage = activationFeedback,
                             isFeedbackError = isActivationFeedbackError,
+                            isPurchaseInProgress = isPurchaseInProgress,
                             onSubmitCode = { phone, code -> viewModel.submitActivationCode(phone, code) },
                             onAttemptPaidPurchase = { viewModel.attemptPaidActivation() },
+                            onRetryFetchProduct = { viewModel.refreshBillingProductInfo() },
+                            onRestorePurchases = { viewModel.restorePurchasesFromMyket(openReceiptIfFound = true) },
+                            onOpenPurchaseHistory = {
+                                isAssistantExpanded = false
+                                showAssistantSheet = false
+                                navController.navigate(Routes.PURCHASE_HISTORY)
+                            },
                             onRefreshCooldown = { viewModel.refreshActivationCooldown() },
                             onOpenFreeActivationSupport = {
                                 isAssistantExpanded = false
@@ -733,6 +801,8 @@ fun PlanYarApp(
                                 navController.navigate(Routes.DRAWER_SUPPORT)
                             },
                             onOpenDigitalReceipt = {
+                                val latest = selectedReceipt ?: purchaseReceipts.firstOrNull()
+                                viewModel.selectReceiptForViewing(latest)
                                 isAssistantExpanded = false
                                 showAssistantSheet = false
                                 navController.navigate(Routes.DIGITAL_RECEIPT)

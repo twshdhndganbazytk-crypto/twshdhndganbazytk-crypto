@@ -14,6 +14,7 @@ import com.example.domain.activation.Tak1ActivationVerifier
 import com.example.domain.activation.Tak1PhoneNormalizer
 import com.example.domain.activation.Tak1VerificationError
 import com.example.domain.activation.Tak1VerificationResult
+import com.example.domain.activation.Tak1VerifiedPurchaseReceipt
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -66,6 +67,8 @@ class Tak1ActivationRepository(
     private object Keys {
         val SEALED_PHONE = stringPreferencesKey("sealed_phone")
         val SEALED_CODE = stringPreferencesKey("sealed_code")
+        val SEALED_PAID_SKU = stringPreferencesKey("sealed_paid_sku")
+        val SEALED_PAID_KEY = stringPreferencesKey("sealed_paid_key")
         val ACTIVATION_TYPE = stringPreferencesKey("activation_type")
         val ACTIVATED_AT_WALL_SEC = longPreferencesKey("activated_at_wall_sec")
 
@@ -181,13 +184,23 @@ class Tak1ActivationRepository(
         refreshCooldown()
     }
 
-    suspend fun recordPaidPermanentActivation(receiptReference: String) {
+    suspend fun recordPaidPermanentActivation(receipt: Tak1VerifiedPurchaseReceipt) {
+        if (receipt.productId.isBlank() ||
+            receipt.originalJson.isBlank() ||
+            receipt.signature.isBlank()
+        ) {
+            return
+        }
         val now = nowWallMsProvider()
+        val displayRef = receipt.orderId ?: receipt.purchaseToken ?: receipt.productId
+        val effectiveTimeMs = receipt.purchaseTimeMillis ?: now
         dataStore.edit { mutable ->
-            mutable[Keys.SEALED_PHONE] = sealStrategy.seal(receiptReference)
-            mutable[Keys.SEALED_CODE] = sealStrategy.seal("PAID_PERMANENT")
+            mutable[Keys.SEALED_PHONE] = sealStrategy.seal(displayRef)
+            mutable[Keys.SEALED_CODE] = sealStrategy.seal(PAID_PERMANENT_CODE_MARKER)
+            mutable[Keys.SEALED_PAID_SKU] = sealStrategy.seal(receipt.productId)
+            mutable[Keys.SEALED_PAID_KEY] = sealStrategy.seal(receipt.uniquePurchaseKey)
             mutable[Keys.ACTIVATION_TYPE] = Tak1ActivationType.PAID_PERMANENT.code
-            mutable[Keys.ACTIVATED_AT_WALL_SEC] = now / 1000L
+            mutable[Keys.ACTIVATED_AT_WALL_SEC] = effectiveTimeMs / 1000L
         }
         refreshCooldown()
     }
@@ -206,17 +219,24 @@ class Tak1ActivationRepository(
 
         val sealedPhone = prefs[Keys.SEALED_PHONE]
         val sealedCode = prefs[Keys.SEALED_CODE]
+        val sealedPaidSku = prefs[Keys.SEALED_PAID_SKU]
+        val sealedPaidKey = prefs[Keys.SEALED_PAID_KEY]
         val actTypeStr = prefs[Keys.ACTIVATION_TYPE]
 
         val unsealedPhone = sealedPhone?.let { sealStrategy.unseal(it) }
         val unsealedCode = sealedCode?.let { sealStrategy.unseal(it) }
+        val unsealedPaidSku = sealedPaidSku?.let { sealStrategy.unseal(it) }
+        val unsealedPaidKey = sealedPaidKey?.let { sealStrategy.unseal(it) }
 
-        val isPaidPermanent = actTypeStr == Tak1ActivationType.PAID_PERMANENT.code || unsealedCode == "PAID_PERMANENT"
+        val isPaidPermanent = actTypeStr == Tak1ActivationType.PAID_PERMANENT.code &&
+            unsealedCode == PAID_PERMANENT_CODE_MARKER &&
+            !unsealedPaidSku.isNullOrBlank() &&
+            !unsealedPaidKey.isNullOrBlank()
         if (isPaidPermanent) {
             return Tak1ActivationState(
                 isActivated = true,
                 activationType = Tak1ActivationType.PAID_PERMANENT,
-                activatedPhone = unsealedPhone ?: "مایکت",
+                activatedPhone = unsealedPhone,
                 maskedPhone = "خرید دائمی مایکت",
                 activatedAtEpochSeconds = prefs[Keys.ACTIVATED_AT_WALL_SEC],
                 cooldownRemainingSeconds = cooldownSec,
@@ -297,5 +317,6 @@ class Tak1ActivationRepository(
     companion object {
         const val COOLDOWN_SECONDS = 60
         const val COOLDOWN_MILLIS = 60_000L
+        const val PAID_PERMANENT_CODE_MARKER = "PAID_PERMANENT_VERIFIED"
     }
 }

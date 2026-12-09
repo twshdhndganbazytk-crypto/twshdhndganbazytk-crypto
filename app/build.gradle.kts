@@ -19,9 +19,9 @@ android {
     versionCode = 1
     versionName = "1.0"
 
-    manifestPlaceholders["marketApplicationId"] = "ir.msu.market"
-    manifestPlaceholders["marketBindAddress"] = "ir.msu.market.billing.BillingService"
-    manifestPlaceholders["marketPermission"] = "ir.msu.market.permission.PAYMENT"
+    manifestPlaceholders["marketApplicationId"] = "ir.mservices.market"
+    manifestPlaceholders["marketBindAddress"] = "ir.mservices.market.InAppBillingService.BIND"
+    manifestPlaceholders["marketPermission"] = "ir.mservices.market.BILLING"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -54,6 +54,7 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      isCrunchPngs = false
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
@@ -118,7 +119,7 @@ dependencies {
   // LiteRT-LM On-Device LLM Runtime
   implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.0")
   // Official Myket Billing Client SDK (Non-consumable permanent purchases)
-  implementation("ir.myket:billing:2.2")
+  implementation("ir.myket:billing:2.3")
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
 

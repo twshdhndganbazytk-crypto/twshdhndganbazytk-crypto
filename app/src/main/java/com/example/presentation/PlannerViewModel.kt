@@ -24,8 +24,9 @@ import com.example.data.activation.Tak1FreeRequestStatus
 import com.example.data.repository.PlannerRepository
 import com.example.domain.activation.Tak1BillingAvailability
 import com.example.domain.activation.Tak1BillingGateway
-import com.example.domain.activation.MyketTak1BillingGateway
+import com.example.domain.activation.Tak1ProductFetchOutcome
 import com.example.domain.activation.Tak1PurchaseOutcome
+import com.example.domain.activation.Tak1VerifiedPurchaseReceipt
 import com.example.domain.activation.UnconfiguredTak1BillingGateway
 import com.example.domain.assistant.AiAvailabilitySnapshot
 import com.example.domain.assistant.AiInferenceResult
@@ -72,6 +73,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -155,17 +157,36 @@ class PlannerViewModel(
     private val _isActivationFeedbackError = MutableStateFlow(false)
     val isActivationFeedbackError: StateFlow<Boolean> = _isActivationFeedbackError.asStateFlow()
 
+    private val _billingUiState = MutableStateFlow(billingGateway.inspectAvailability())
+    val billingUiState: StateFlow<Tak1BillingAvailability> = _billingUiState.asStateFlow()
+
     val billingAvailability: Tak1BillingAvailability
-        get() = billingGateway.inspectAvailability()
+        get() = _billingUiState.value
+
+    private val _isPurchaseInProgress = MutableStateFlow(false)
+    val isPurchaseInProgress: StateFlow<Boolean> = _isPurchaseInProgress.asStateFlow()
+
+    val purchaseReceipts: StateFlow<List<Tak1VerifiedPurchaseReceipt>> = repository.purchaseReceipts
+        .map { entities ->
+            entities.map { entity ->
+                with(repository) { entity.toDomainReceipt() }
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyList()
+        )
+
+    private val _selectedReceipt = MutableStateFlow<Tak1VerifiedPurchaseReceipt?>(null)
+    val selectedReceipt: StateFlow<Tak1VerifiedPurchaseReceipt?> = _selectedReceipt.asStateFlow()
+
+    private val _navigateToReceiptEvent = MutableSharedFlow<Tak1VerifiedPurchaseReceipt>(extraBufferCapacity = 1)
+    val navigateToReceiptEvent: SharedFlow<Tak1VerifiedPurchaseReceipt> = _navigateToReceiptEvent.asSharedFlow()
 
     init {
         viewModelScope.launch {
-            if (billingGateway is MyketTak1BillingGateway) {
-                val restored = (billingGateway as MyketTak1BillingGateway).queryAndRestoreExistingPurchases()
-                if (restored is Tak1PurchaseOutcome.VerifiedSuccess) {
-                    activationRepository?.recordPaidPermanentActivation(restored.receiptReference)
-                }
-            }
+            restoreOrFetchBillingState(silentStartup = true)
         }
         viewModelScope.launch {
             val firstLaunch = preferencesRepository.recordFirstLaunchIfNeeded()
@@ -2213,34 +2234,193 @@ class PlannerViewModel(
         _activationFeedbackMessage.value = null
     }
 
-    fun attemptPaidActivation(phoneOrReference: String = "") {
+    private suspend fun persistVerifiedReceiptAndActivate(receipt: Tak1VerifiedPurchaseReceipt) {
+        repository.saveVerifiedPurchaseReceipt(receipt)
+        activationRepository?.recordPaidPermanentActivation(receipt)
+        _selectedReceipt.value = receipt
+    }
+
+    private suspend fun restoreOrFetchBillingState(silentStartup: Boolean) {
+        val baseAvailability = billingGateway.inspectAvailability()
+        _billingUiState.value = baseAvailability
+        if (!baseAvailability.isConfigured) {
+            return
+        }
+
+        _billingUiState.value = baseAvailability.copy(isLoadingProduct = true)
+        when (val fetchRes = billingGateway.fetchProductDetails()) {
+            is Tak1ProductFetchOutcome.Loaded -> {
+                _billingUiState.value = fetchRes.availability.copy(isLoadingProduct = false)
+            }
+            is Tak1ProductFetchOutcome.NotConfigured -> {
+                _billingUiState.value = fetchRes.availability.copy(isLoadingProduct = false)
+                return
+            }
+            is Tak1ProductFetchOutcome.Failed -> {
+                _billingUiState.value = fetchRes.availability.copy(isLoadingProduct = false)
+                if (!silentStartup) {
+                    _isActivationFeedbackError.value = true
+                    _activationFeedbackMessage.value = fetchRes.message
+                }
+            }
+        }
+
+        val restored = billingGateway.restoreExistingPurchases()
+        when (restored) {
+            is Tak1PurchaseOutcome.AlreadyOwnedRestored -> {
+                persistVerifiedReceiptAndActivate(restored.receipt)
+                if (!silentStartup) {
+                    _isActivationFeedbackError.value = false
+                    _activationFeedbackMessage.value = "خرید قبلی شما در مایکت با موفقیت بازیابی و تأیید شد."
+                    _feedback.emit(ActionFeedback.Success("خرید دائمی شما از مایکت بازیابی شد!"))
+                    _navigateToReceiptEvent.emit(restored.receipt)
+                }
+            }
+            is Tak1PurchaseOutcome.VerifiedSuccess -> {
+                persistVerifiedReceiptAndActivate(restored.receipt)
+                if (!silentStartup) {
+                    _isActivationFeedbackError.value = false
+                    _activationFeedbackMessage.value = "خرید دائمی با موفقیت بازیابی شد."
+                    _feedback.emit(ActionFeedback.Success("خرید دائمی شما از مایکت بازیابی شد!"))
+                    _navigateToReceiptEvent.emit(restored.receipt)
+                }
+            }
+            is Tak1PurchaseOutcome.PendingVerification -> {
+                if (!silentStartup) {
+                    _isActivationFeedbackError.value = true
+                    _activationFeedbackMessage.value = restored.message
+                }
+            }
+            is Tak1PurchaseOutcome.Failed -> {
+                if (!silentStartup) {
+                    _isActivationFeedbackError.value = true
+                    _activationFeedbackMessage.value = restored.errorMessage
+                }
+            }
+            else -> {
+                if (!silentStartup) {
+                    _isActivationFeedbackError.value = false
+                    _activationFeedbackMessage.value = "خرید دائمی قبلی در حساب مایکت یافت نشد."
+                }
+            }
+        }
+    }
+
+    fun refreshBillingProductInfo() {
         viewModelScope.launch {
+            restoreOrFetchBillingState(silentStartup = true)
+        }
+    }
+
+    fun restorePurchasesFromMyket(openReceiptIfFound: Boolean = true) {
+        if (_isPurchaseInProgress.value) return
+        viewModelScope.launch {
+            _isPurchaseInProgress.value = true
+            try {
+                val baseAvailability = billingGateway.inspectAvailability()
+                _billingUiState.value = baseAvailability
+                if (!baseAvailability.isConfigured) {
+                    _isActivationFeedbackError.value = true
+                    _activationFeedbackMessage.value = baseAvailability.statusMessage
+                    _feedback.emit(ActionFeedback.Error(baseAvailability.statusMessage))
+                    return@launch
+                }
+                when (val restored = billingGateway.restoreExistingPurchases()) {
+                    is Tak1PurchaseOutcome.AlreadyOwnedRestored -> {
+                        persistVerifiedReceiptAndActivate(restored.receipt)
+                        _isActivationFeedbackError.value = false
+                        _activationFeedbackMessage.value = "خرید دائمی قبلی شما در مایکت تأیید و بازیابی شد."
+                        _feedback.emit(ActionFeedback.Success("خرید دائمی با موفقیت بازیابی شد ✓"))
+                        if (openReceiptIfFound) {
+                            _navigateToReceiptEvent.emit(restored.receipt)
+                        }
+                    }
+                    is Tak1PurchaseOutcome.VerifiedSuccess -> {
+                        persistVerifiedReceiptAndActivate(restored.receipt)
+                        _isActivationFeedbackError.value = false
+                        _activationFeedbackMessage.value = "خرید دائمی قبلی شما در مایکت تأیید و بازیابی شد."
+                        _feedback.emit(ActionFeedback.Success("خرید دائمی با موفقیت بازیابی شد ✓"))
+                        if (openReceiptIfFound) {
+                            _navigateToReceiptEvent.emit(restored.receipt)
+                        }
+                    }
+                    is Tak1PurchaseOutcome.PendingVerification -> {
+                        _isActivationFeedbackError.value = true
+                        _activationFeedbackMessage.value = restored.message
+                        _feedback.emit(ActionFeedback.Error(restored.message))
+                    }
+                    is Tak1PurchaseOutcome.Failed -> {
+                        _isActivationFeedbackError.value = true
+                        _activationFeedbackMessage.value = restored.errorMessage
+                        _feedback.emit(ActionFeedback.Error(restored.errorMessage))
+                    }
+                    is Tak1PurchaseOutcome.NotConfigured -> {
+                        _isActivationFeedbackError.value = true
+                        _activationFeedbackMessage.value = restored.message
+                        _feedback.emit(ActionFeedback.Error(restored.message))
+                    }
+                    else -> {
+                        _isActivationFeedbackError.value = true
+                        _activationFeedbackMessage.value = "خرید دائمی قبلی در حساب مایکت یافت نشد."
+                        _feedback.emit(ActionFeedback.Error("خرید دائمی قبلی در حساب مایکت یافت نشد."))
+                    }
+                }
+            } finally {
+                _isPurchaseInProgress.value = false
+            }
+        }
+    }
+
+    fun selectReceiptForViewing(receipt: Tak1VerifiedPurchaseReceipt?) {
+        _selectedReceipt.value = receipt
+    }
+
+    fun attemptPaidActivation(phoneOrReference: String = "") {
+        if (_isPurchaseInProgress.value) return
+        viewModelScope.launch {
+            _isPurchaseInProgress.value = true
             _isActivationFeedbackError.value = false
             _activationFeedbackMessage.value = "در حال اتصال به درگاه پرداخت مایکت..."
-            when (val outcome = billingGateway.startPermanentPurchase(phoneOrReference)) {
-                is Tak1PurchaseOutcome.NotConfigured -> {
-                    _isActivationFeedbackError.value = true
-                    _activationFeedbackMessage.value = outcome.message
-                    _feedback.emit(ActionFeedback.Error(outcome.message))
+            try {
+                when (val outcome = billingGateway.startPermanentPurchase(phoneOrReference)) {
+                    is Tak1PurchaseOutcome.NotConfigured -> {
+                        _billingUiState.value = billingGateway.inspectAvailability()
+                        _isActivationFeedbackError.value = true
+                        _activationFeedbackMessage.value = outcome.message
+                        _feedback.emit(ActionFeedback.Error(outcome.message))
+                    }
+                    is Tak1PurchaseOutcome.Failed -> {
+                        _billingUiState.value = billingGateway.inspectAvailability()
+                        _isActivationFeedbackError.value = true
+                        _activationFeedbackMessage.value = outcome.errorMessage
+                        _feedback.emit(ActionFeedback.Error(outcome.errorMessage))
+                    }
+                    is Tak1PurchaseOutcome.Cancelled -> {
+                        _isActivationFeedbackError.value = true
+                        _activationFeedbackMessage.value = outcome.reason
+                    }
+                    is Tak1PurchaseOutcome.PendingVerification -> {
+                        _isActivationFeedbackError.value = true
+                        _activationFeedbackMessage.value = outcome.message
+                        _feedback.emit(ActionFeedback.Error(outcome.message))
+                    }
+                    is Tak1PurchaseOutcome.AlreadyOwnedRestored -> {
+                        persistVerifiedReceiptAndActivate(outcome.receipt)
+                        _isActivationFeedbackError.value = false
+                        _activationFeedbackMessage.value = "این محصول قبلاً خریداری شده و مجدداً تأیید و فعال شد."
+                        _feedback.emit(ActionFeedback.Success("خرید دائمی همراه تک۱ بازیابی و فعال شد ✓"))
+                        _navigateToReceiptEvent.emit(outcome.receipt)
+                    }
+                    is Tak1PurchaseOutcome.VerifiedSuccess -> {
+                        persistVerifiedReceiptAndActivate(outcome.receipt)
+                        _isActivationFeedbackError.value = false
+                        _activationFeedbackMessage.value = "پرداخت با موفقیت تأیید شد و دسترسی دائمی فعال گردید."
+                        _feedback.emit(ActionFeedback.Success("خرید دائمی همراه تک۱ با موفقیت فعال شد!"))
+                        _navigateToReceiptEvent.emit(outcome.receipt)
+                    }
                 }
-                is Tak1PurchaseOutcome.Failed -> {
-                    _isActivationFeedbackError.value = true
-                    _activationFeedbackMessage.value = outcome.errorMessage
-                }
-                is Tak1PurchaseOutcome.Cancelled -> {
-                    _isActivationFeedbackError.value = true
-                    _activationFeedbackMessage.value = outcome.reason
-                }
-                is Tak1PurchaseOutcome.PendingGatewayVerification -> {
-                    _isActivationFeedbackError.value = false
-                    _activationFeedbackMessage.value = "در حال انتظار برای تأیید تراکنش از درگاه پرداخت..."
-                }
-                is Tak1PurchaseOutcome.VerifiedSuccess -> {
-                    _isActivationFeedbackError.value = false
-                    _activationFeedbackMessage.value = "پرداخت با موفقیت تأیید شد."
-                    activationRepository?.recordPaidPermanentActivation(outcome.receiptReference)
-                    _feedback.emit(ActionFeedback.Success("خرید دائمی همراه تک۱ با موفقیت فعال شد!"))
-                }
+            } finally {
+                _isPurchaseInProgress.value = false
             }
         }
     }

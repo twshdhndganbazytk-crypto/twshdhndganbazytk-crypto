@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Loop
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.AlertDialog
@@ -80,6 +81,7 @@ fun PlanYarDrawerSheet(
     onOpenCategories: () -> Unit,
     onOpenThemeCustomization: () -> Unit,
     onOpenGuide: () -> Unit,
+    onOpenPurchaseHistory: () -> Unit = {},
     onOpenDrawerSupport: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onExitApp: () -> Unit
@@ -191,6 +193,12 @@ fun PlanYarDrawerSheet(
                 label = "راهنمای برنامه",
                 onClick = onOpenGuide,
                 testTag = "drawer_guide"
+            )
+            DrawerMenuRow(
+                icon = Icons.Filled.ReceiptLong,
+                label = "سوابق خرید",
+                onClick = onOpenPurchaseHistory,
+                testTag = "drawer_purchase_history"
             )
             DrawerMenuRow(
                 icon = Icons.Filled.Settings,

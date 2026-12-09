@@ -3,6 +3,7 @@ package com.example.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import androidx.core.content.ContextCompat
 import com.example.data.preferences.UserPreferencesRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,7 +15,7 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pendingResult = goAsync()
         val appContext = context.applicationContext
-        val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "یادآور همراه تک1"
+        val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "یادآور همراه تک۱"
         val message = intent.getStringExtra(EXTRA_MESSAGE)?.takeIf { it.isNotBlank() }
             ?: "زمان رسیدگی به برنامه شما فرا رسیده است."
         val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, 50000)
@@ -33,6 +34,15 @@ class AlarmReceiver : BroadcastReceiver() {
                         title = title,
                         body = message
                     )
+                    val serviceIntent = Intent(appContext, AlarmSoundService::class.java).apply {
+                        putExtra(AlarmSoundService.EXTRA_TITLE, title)
+                        putExtra(AlarmSoundService.EXTRA_MESSAGE, message)
+                        putExtra(AlarmSoundService.EXTRA_NOTIFICATION_ID, notificationId)
+                        putExtra(AlarmSoundService.EXTRA_UNIQUE_TAG, uniqueTag)
+                        putExtra(AlarmSoundService.EXTRA_HOUR, hour)
+                        putExtra(AlarmSoundService.EXTRA_MINUTE, minute)
+                    }
+                    ContextCompat.startForegroundService(appContext, serviceIntent)
                 }
                 if (isDaily) {
                     ReminderScheduler(appContext).scheduleDailyReminder(

@@ -18,6 +18,7 @@ import com.example.data.local.dao.HabitDao
 import com.example.data.local.dao.HabitLogDao
 import com.example.data.local.dao.IdempotencyDao
 import com.example.data.local.dao.NoteDao
+import com.example.data.local.dao.PurchaseReceiptDao
 import com.example.data.local.dao.ReminderDao
 import com.example.data.local.dao.RoutineDao
 import com.example.data.local.dao.RoutineStepDao
@@ -37,6 +38,7 @@ import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.HabitLogEntity
 import com.example.data.local.entity.IdempotencyRecordEntity
 import com.example.data.local.entity.NoteEntity
+import com.example.data.local.entity.PurchaseReceiptEntity
 import com.example.data.local.entity.ReminderEntity
 import com.example.data.local.entity.RoutineEntity
 import com.example.data.local.entity.RoutineStepEntity
@@ -68,9 +70,10 @@ import kotlinx.coroutines.launch
         IdempotencyRecordEntity::class,
         NoteEntity::class,
         SupportConversationEntity::class,
-        SupportMessageEntity::class
+        SupportMessageEntity::class,
+        PurchaseReceiptEntity::class
     ],
-    version = 7,
+    version = 10,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -93,6 +96,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun noteDao(): NoteDao
     abstract fun supportConversationDao(): SupportConversationDao
     abstract fun supportMessageDao(): SupportMessageDao
+    abstract fun purchaseReceiptDao(): PurchaseReceiptDao
 
     companion object {
         @Volatile
@@ -325,6 +329,51 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `purchase_receipts` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `uniquePurchaseKey` TEXT NOT NULL,
+                        `productId` TEXT NOT NULL,
+                        `productName` TEXT NOT NULL,
+                        `purchaseTypeLabel` TEXT NOT NULL,
+                        `orderId` TEXT,
+                        `purchaseToken` TEXT,
+                        `purchaseTimeMillis` INTEGER,
+                        `amountDisplay` TEXT,
+                        `currencyDisplay` TEXT,
+                        `storeName` TEXT NOT NULL,
+                        `statusLabel` TEXT NOT NULL,
+                        `developerPayload` TEXT,
+                        `originalJson` TEXT NOT NULL,
+                        `signature` TEXT NOT NULL,
+                        `verifiedAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_purchase_receipts_uniquePurchaseKey` ON `purchase_receipts` (`uniquePurchaseKey`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_purchase_receipts_verifiedAtMillis` ON `purchase_receipts` (`verifiedAtMillis`)"
+                )
+            }
+        }
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `purchase_receipts` ADD COLUMN `internalReceiptId` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `reminders` ADD COLUMN `second` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: buildDatabase(context.applicationContext).also { INSTANCE = it }
@@ -343,7 +392,10 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_3_4,
                     MIGRATION_4_5,
                     MIGRATION_5_6,
-                    MIGRATION_6_7
+                    MIGRATION_6_7,
+                    MIGRATION_7_8,
+                    MIGRATION_8_9,
+                    MIGRATION_9_10
                 )
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {

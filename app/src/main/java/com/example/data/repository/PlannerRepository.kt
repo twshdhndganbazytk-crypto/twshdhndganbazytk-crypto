@@ -12,6 +12,7 @@ import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.HabitLogEntity
 import com.example.data.local.entity.IdempotencyRecordEntity
 import com.example.data.local.entity.NoteEntity
+import com.example.data.local.entity.PurchaseReceiptEntity
 import com.example.data.local.entity.ReminderEntity
 import com.example.data.local.entity.RoutineEntity
 import com.example.data.local.entity.RoutineStepEntity
@@ -20,6 +21,7 @@ import com.example.data.local.entity.SupportMessageEntity
 import com.example.data.local.entity.UserMemoryEntity
 import com.example.data.local.entity.WeeklyReviewEntity
 import androidx.room.withTransaction
+import com.example.domain.activation.Tak1VerifiedPurchaseReceipt
 import com.example.utilities.JalaliCalendar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -44,6 +46,7 @@ class PlannerRepository(private val db: AppDatabase) {
     private val noteDao = db.noteDao()
     private val supportConversationDao = db.supportConversationDao()
     private val supportMessageDao = db.supportMessageDao()
+    private val purchaseReceiptDao = db.purchaseReceiptDao()
 
     val categories: Flow<List<CategoryEntity>> = categoryDao.observeAll()
     val goals: Flow<List<GoalEntity>> = goalDao.observeAll()
@@ -61,6 +64,7 @@ class PlannerRepository(private val db: AppDatabase) {
     val weeklyReviews: Flow<List<WeeklyReviewEntity>> = weeklyReviewDao.observeAll()
     val notes: Flow<List<NoteEntity>> = noteDao.observeAll()
     val supportConversations: Flow<List<SupportConversationEntity>> = supportConversationDao.observeAll()
+    val purchaseReceipts: Flow<List<PurchaseReceiptEntity>> = purchaseReceiptDao.observeAll()
 
     suspend fun ensureDefaultCategories() {
         if (categoryDao.getAllOnce().isEmpty()) {
@@ -634,6 +638,80 @@ class PlannerRepository(private val db: AppDatabase) {
     suspend fun markSupportAdminRepliesReadLocally(conversationId: Long, readAt: Long = System.currentTimeMillis()) {
         supportMessageDao.markAdminRepliesReadLocally(conversationId, readAt)
     }
+
+    // Verified Myket Permanent Purchase Receipts
+    suspend fun saveVerifiedPurchaseReceipt(receipt: Tak1VerifiedPurchaseReceipt): Long {
+        if (receipt.productId.isBlank() || receipt.uniquePurchaseKey.isBlank() ||
+            receipt.originalJson.isBlank() || receipt.signature.isBlank()
+        ) {
+            return -1L
+        }
+        val existing = purchaseReceiptDao.getByUniqueKeyOnce(receipt.uniquePurchaseKey)
+        if (existing != null) {
+            val resolvedInternalId = existing.internalReceiptId.ifBlank { receipt.effectiveInternalReceiptId }
+            val updated = existing.copy(
+                internalReceiptId = resolvedInternalId,
+                orderId = existing.orderId ?: receipt.orderId,
+                purchaseToken = existing.purchaseToken ?: receipt.purchaseToken,
+                purchaseTimeMillis = existing.purchaseTimeMillis ?: receipt.purchaseTimeMillis,
+                amountDisplay = existing.amountDisplay ?: receipt.amountDisplay,
+                currencyDisplay = existing.currencyDisplay ?: receipt.currencyDisplay,
+                productName = receipt.productName.ifBlank { existing.productName }
+            )
+            if (updated != existing) {
+                purchaseReceiptDao.update(updated)
+            }
+            return existing.id
+        }
+        return purchaseReceiptDao.insertIgnore(
+            PurchaseReceiptEntity(
+                uniquePurchaseKey = receipt.uniquePurchaseKey,
+                internalReceiptId = receipt.effectiveInternalReceiptId,
+                productId = receipt.productId,
+                productName = receipt.productName,
+                purchaseTypeLabel = receipt.purchaseTypeLabel,
+                orderId = receipt.orderId,
+                purchaseToken = receipt.purchaseToken,
+                purchaseTimeMillis = receipt.purchaseTimeMillis,
+                amountDisplay = receipt.amountDisplay,
+                currencyDisplay = receipt.currencyDisplay,
+                storeName = receipt.storeName,
+                statusLabel = receipt.statusLabel,
+                developerPayload = receipt.developerPayload,
+                originalJson = receipt.originalJson,
+                signature = receipt.signature,
+                verifiedAtMillis = receipt.verifiedAtMillis
+            )
+        )
+    }
+
+    suspend fun getPurchaseReceiptsOnce(): List<PurchaseReceiptEntity> =
+        purchaseReceiptDao.getAllOnce()
+
+    suspend fun getLatestPurchaseReceiptOnce(): PurchaseReceiptEntity? =
+        purchaseReceiptDao.getLatestOnce()
+
+    fun PurchaseReceiptEntity.toDomainReceipt(): Tak1VerifiedPurchaseReceipt =
+        Tak1VerifiedPurchaseReceipt(
+            internalReceiptId = internalReceiptId.ifBlank {
+                Tak1VerifiedPurchaseReceipt.generateInternalReceiptId(uniquePurchaseKey, verifiedAtMillis)
+            },
+            productName = productName,
+            purchaseTypeLabel = purchaseTypeLabel,
+            productId = productId,
+            orderId = orderId,
+            purchaseToken = purchaseToken,
+            purchaseTimeMillis = purchaseTimeMillis,
+            amountDisplay = amountDisplay,
+            currencyDisplay = currencyDisplay,
+            storeName = storeName,
+            statusLabel = statusLabel,
+            accessStatusLabel = Tak1VerifiedPurchaseReceipt.DEFAULT_ACCESS_STATUS_LABEL,
+            developerPayload = developerPayload,
+            originalJson = originalJson,
+            signature = signature,
+            verifiedAtMillis = verifiedAtMillis
+        )
 
     // Reset all local data (user requested in settings)
     suspend fun clearAllLocalData() = withContext(Dispatchers.IO) {

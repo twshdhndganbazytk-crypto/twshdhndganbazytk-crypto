@@ -78,14 +78,10 @@ class PlanYarApplication : Application() {
 
     val activationVerifier: Tak1ActivationVerifier by lazy { Tak1ActivationVerifier() }
     val billingGateway: Tak1BillingGateway by lazy {
-        if (MyketTak1BillingGateway.isConfigured()) {
-            MyketTak1BillingGateway(
-                context = this,
-                activityProvider = { currentResumedActivity }
-            )
-        } else {
-            UnconfiguredTak1BillingGateway()
-        }
+        MyketTak1BillingGateway(
+            context = this,
+            activityProvider = { currentResumedActivity }
+        )
     }
     val activationRepository: Tak1ActivationRepository by lazy {
         Tak1ActivationRepository(

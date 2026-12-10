@@ -4,10 +4,12 @@ import com.example.data.local.entity.ActivityTaskEntity
 import com.example.data.local.entity.GoalEntity
 import com.example.data.local.entity.GoalMilestoneEntity
 import com.example.data.local.entity.IdempotencyRecordEntity
+import com.example.data.local.entity.ReminderEntity
 import com.example.data.repository.PlannerRepository
 import com.example.domain.assistant.action.ActionCardPayloadCodec
 import com.example.domain.assistant.action.AssistantModule
 import com.example.domain.assistant.action.PersianNumberAndDateParser
+import com.example.notifications.ReminderScheduler
 import com.example.utilities.JalaliCalendar
 import com.example.utilities.PersianTextUtils
 import org.json.JSONArray
@@ -15,7 +17,8 @@ import org.json.JSONObject
 import kotlin.math.roundToInt
 
 class GoalManagementEngine(
-    private val repository: PlannerRepository
+    private val repository: PlannerRepository,
+    private val reminderScheduler: ReminderScheduler? = null
 ) {
 
     sealed class GoalLookupResult {
@@ -87,6 +90,12 @@ class GoalManagementEngine(
             ?.optLong("categoryId", -1L)?.takeIf { it > 0L }
             ?: inferGoalCategoryId(rawTitle, amountUnit)
 
+        val wantsReminder = params?.optBoolean("reminder", false) == true ||
+            normalized.contains("یادآور") || normalized.contains("آلارم") || normalized.contains("زنگ")
+        val parsedTime = extractOptionalTime(normalized)
+        val remHour = parsedTime?.first ?: 9
+        val remMin = parsedTime?.second ?: 0
+
         val id = repository.saveGoal(
             GoalEntity(
                 title = rawTitle,
@@ -97,6 +106,9 @@ class GoalManagementEngine(
                 status = if (initialProgress >= 100) "COMPLETED" else "ACTIVE",
                 progress = initialProgress,
                 priority = priority,
+                reminderEnabled = wantsReminder,
+                reminderHour = remHour,
+                reminderMinute = remMin,
                 targetAmount = targetAmount,
                 currentAmount = currentAmount,
                 amountUnit = amountUnit
@@ -105,7 +117,36 @@ class GoalManagementEngine(
         val verified = repository.getGoalById(id)
             ?: return ToolExecutionResult(false, null, "ذخیره هدف در پایگاه‌داده تأیید نشد.")
 
+        if (wantsReminder) {
+            repository.replaceReminderForTarget(
+                ReminderEntity(
+                    targetType = "GOAL",
+                    targetId = verified.id,
+                    title = "یادآور هدف: ${verified.title}",
+                    message = "زمان پیگیری هدف «${verified.title}» فرا رسید.",
+                    hour = remHour,
+                    minute = remMin,
+                    epochDay = today,
+                    isRepeatingDaily = true,
+                    isEnabled = true
+                )
+            )
+            reminderScheduler?.scheduleDailyReminder(
+                uniqueTag = "goal_${verified.id}",
+                notificationId = (10_000 + verified.id).toInt(),
+                title = "یادآور هدف: ${verified.title}",
+                message = "زمان پیگیری هدف «${verified.title}» فرا رسید.",
+                hour = remHour,
+                minute = remMin
+            )
+        }
+
         val endLabel = JalaliCalendar.epochDayToJalali(endDay).formatShort(true)
+        reminderScheduler?.sendRegistrationNotification(
+            itemType = "هدف",
+            title = verified.title,
+            details = "مهلت پایان: $endLabel"
+        )
         val targetDetails = if (verified.targetAmount != null && verified.targetAmount > 0.0) {
             "\nمبلغ/مقدار هدف: **${PersianTextUtils.formatAmount(verified.targetAmount, verified.amountUnit, true)}**" +
                 "\nباقیمانده: **${PersianTextUtils.formatAmount((verified.targetAmount - verified.currentAmount).coerceAtLeast(0.0), verified.amountUnit, true)}**"
@@ -132,6 +173,16 @@ class GoalManagementEngine(
             actionModule = AssistantModule.GOALS.key,
             actionDataJson = ActionCardPayloadCodec.encodeGoalCard(verified)
         )
+    }
+
+    private fun extractOptionalTime(normalized: String): Pair<Int, Int>? {
+        val m = Regex("(?:ساعت|at)\\s*(\\d{1,2})(?:[:.](\\d{1,2}))?(?:\\s*(صبح|عصر|شب|pm))?").find(normalized)
+            ?: return null
+        var h = m.groupValues[1].toIntOrNull()?.coerceIn(0, 23) ?: return null
+        val min = m.groupValues[2].toIntOrNull()?.coerceIn(0, 59) ?: 0
+        val p = m.groupValues[3]
+        if ((p == "عصر" || p == "شب" || p == "pm") && h in 1..11) h += 12
+        return h to min
     }
 
     suspend fun listGoals(params: JSONObject? = null): ToolExecutionResult {

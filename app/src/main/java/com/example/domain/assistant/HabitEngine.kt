@@ -2,13 +2,16 @@ package com.example.domain.assistant
 
 import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.IdempotencyRecordEntity
+import com.example.data.local.entity.ReminderEntity
 import com.example.data.repository.PlannerRepository
+import com.example.notifications.ReminderScheduler
 import com.example.utilities.JalaliCalendar
 import com.example.utilities.PersianTextUtils
 import org.json.JSONObject
 
 class HabitEngine(
-    private val repository: PlannerRepository
+    private val repository: PlannerRepository,
+    private val reminderScheduler: ReminderScheduler? = null
 ) {
 
     suspend fun createHabit(
@@ -53,24 +56,65 @@ class HabitEngine(
             else -> 7
         }
 
+        val parsedTime = extractOptionalTime(normalized)
+        val wantsReminder = params?.optBoolean("reminder", false) == true ||
+            parsedTime != null ||
+            normalized.contains("یادآور") || normalized.contains("آلارم") || normalized.contains("زنگ")
+        val remHour = parsedTime?.first ?: 8
+        val remMin = parsedTime?.second ?: 30
+
         val id = repository.saveHabit(
             HabitEntity(
                 title = rawTitle,
                 frequencyType = freq,
                 targetDaysPerWeek = targetDays,
                 startEpochDay = today,
-                status = "ACTIVE"
+                status = "ACTIVE",
+                reminderEnabled = wantsReminder,
+                reminderHour = remHour,
+                reminderMinute = remMin
             )
         )
         val verified = repository.getHabitById(id)
             ?: return ToolExecutionResult(false, null, "ذخیره عادت در پایگاه‌داده تأیید نشد.")
+
+        if (wantsReminder) {
+            repository.replaceReminderForTarget(
+                ReminderEntity(
+                    targetType = "HABIT",
+                    targetId = verified.id,
+                    title = "یادآور عادت: ${verified.title}",
+                    message = "زمان انجام عادت «${verified.title}» است!",
+                    hour = remHour,
+                    minute = remMin,
+                    epochDay = today,
+                    isRepeatingDaily = true,
+                    isEnabled = true
+                )
+            )
+            reminderScheduler?.scheduleDailyReminder(
+                uniqueTag = "habit_${verified.id}",
+                notificationId = (20_000 + verified.id).toInt(),
+                title = "یادآور عادت: ${verified.title}",
+                message = "زمان انجام عادت «${verified.title}» است!",
+                hour = remHour,
+                minute = remMin
+            )
+        }
 
         val freqLabel = when (freq) {
             "CUSTOM" -> "سفارشی (${PersianTextUtils.formatInt(targetDays)} روز در هفته)"
             "WEEKLY" -> "هفتگی (${PersianTextUtils.formatInt(targetDays)} روز در هفته)"
             else -> "روزانه"
         }
-        val summary = "عادت $freqLabel **«${verified.title}»** در پایگاه‌داده ثبت و تأیید شد (شناسه ${PersianTextUtils.formatInt(verified.id.toInt())})."
+        val reminderDesc = if (wantsReminder) " • یادآور روزانه ساعت ${PersianTextUtils.formatTime(remHour, remMin, true)}" else ""
+        val summary = "عادت $freqLabel **«${verified.title}»** در پایگاه‌داده ثبت و تأیید شد$reminderDesc (شناسه ${PersianTextUtils.formatInt(verified.id.toInt())})."
+
+        reminderScheduler?.sendRegistrationNotification(
+            itemType = "عادت",
+            title = verified.title,
+            details = "$freqLabel$reminderDesc"
+        )
 
         if (!idempotencyKey.isNullOrBlank()) {
             repository.saveIdempotencyRecord(
@@ -89,6 +133,16 @@ class HabitEngine(
             summaryText = summary,
             createdEntityId = verified.id
         )
+    }
+
+    private fun extractOptionalTime(normalized: String): Pair<Int, Int>? {
+        val m = Regex("(?:ساعت|at)\\s*(\\d{1,2})(?:[:.](\\d{1,2}))?(?:\\s*(صبح|عصر|شب|pm))?").find(normalized)
+            ?: return null
+        var h = m.groupValues[1].toIntOrNull()?.coerceIn(0, 23) ?: return null
+        val min = m.groupValues[2].toIntOrNull()?.coerceIn(0, 59) ?: 0
+        val p = m.groupValues[3]
+        if ((p == "عصر" || p == "شب" || p == "pm") && h in 1..11) h += 12
+        return h to min
     }
 
     suspend fun checkInHabit(params: JSONObject?, userMessage: String): ToolExecutionResult {
@@ -218,14 +272,13 @@ class HabitEngine(
     }
 
     private fun extractHabitTitleFallback(original: String): String {
-        return original
+        val normalizedDigits = PersianTextUtils.toEnglishDigits(original)
+        return normalizedDigits
             .replace(Regex("^(ساخت|ایجاد|افزودن|ثبت)\\s*عادت\\s*(جدید)?[:：]?\\s*"), "")
             .replace(Regex("^عادت\\s*(جدید)?[:：]?\\s*"), "")
-            .replace(Regex("(کمکم کن|یه|یک|برام|بسازم|بساز|ثبت کن)"), " ")
+            .replace(Regex("(?:ساعت|at)\\s*\\d{1,2}(?:[:.]\\d{1,2})?(?:\\s*(?:صبح|عصر|شب|pm|am))?"), " ")
+            .replace(Regex("(?<![\\p{L}\\p{N}])(کمکم کن|یه|یک|برام|بسازم|بساز|ثبت کن|اضافه کن|هر روز|هرروز|روزانه|هفتگی|جدید|رو|را)(?![\\p{L}\\p{N}])"), " ")
             .replace(Regex("\\d\\s*(?:روز در هفته|بار در هفته)"), "")
-            .replace("جدید", "")
-            .replace("روزانه", "")
-            .replace("هفتگی", "")
             .replace(Regex("\\s+"), " ")
             .trim()
     }

@@ -366,10 +366,12 @@ private fun CreateRoutineDialog(
         },
         confirmButton = {
             TextButton(onClick = {
+                if (title.isBlank()) return@TextButton
                 if (newStepText.isNotBlank()) {
                     steps.add(newStepText.trim() to 10)
+                    newStepText = ""
                 }
-                onSave(title, description, hour, minute, reminderEnabled, steps.toList())
+                onSave(title.trim(), description, hour, minute, reminderEnabled, steps.toList())
             }) {
                 Text("ثبت روتین", color = accent.primary, fontWeight = FontWeight.Bold)
             }

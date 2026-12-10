@@ -247,14 +247,33 @@ fun HabitFormScreen(
                     }
                 }
             }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = DarkSurface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                val freqTxt = HabitFrequency.fromKey(frequencyType).persianLabel
+                val alarmTxt = if (reminderEnabled) {
+                    "یادآور ساعت ${PersianTextUtils.formatTime(reminderHour, reminderMinute, usePersianDigits)}"
+                } else {
+                    "بدون یادآور"
+                }
+                Text(
+                    text = "خلاصه عادت: ${title.trim().ifBlank { "عادت جدید" }} • $freqTxt • $alarmTxt",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = accent.primary,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
             Spacer(modifier = Modifier.height(12.dp))
         }
 
         FormBottomActionBar(
             onSubmit = {
+                if (title.isBlank()) return@FormBottomActionBar
                 onSave(
                     existingHabit?.id,
-                    title,
+                    title.trim(),
                     description,
                     selectedCategoryId,
                     frequencyType,

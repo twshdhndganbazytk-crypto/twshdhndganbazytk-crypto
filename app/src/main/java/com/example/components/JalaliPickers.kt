@@ -215,41 +215,51 @@ fun PersianTimePickerDialog(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Minute column (in RTL, right is hour, left is minute — let's keep visual HH:MM clear via LTR Row)
+                    // Minute column (exact 1-minute and 5-minute stepper)
                     TimeStepperBox(
-                        label = "دقیقه",
+                        label = "دقیقه (۰۰ - ۵۹)",
                         value = minute,
                         usePersianDigits = usePersianDigits,
-                        onIncrement = { minute = (minute + 5) % 60 },
-                        onDecrement = { minute = (minute - 5 + 60) % 60 }
+                        onIncrement = { minute = (minute + 1) % 60 },
+                        onDecrement = { minute = (minute - 1 + 60) % 60 },
+                        onIncrementFast = { minute = (minute + 5) % 60 },
+                        onDecrementFast = { minute = (minute - 5 + 60) % 60 }
                     )
                     Text(":", style = MaterialTheme.typography.headlineMedium, color = accent.primary)
+                    // Hour column (24-hour format 00 - 23)
                     TimeStepperBox(
-                        label = "ساعت",
+                        label = "ساعت (۰۰ - ۲۳)",
                         value = hour,
                         usePersianDigits = usePersianDigits,
                         onIncrement = { hour = (hour + 1) % 24 },
                         onDecrement = { hour = (hour - 1 + 24) % 24 }
                     )
                 }
+                // Live format preview
+                Text(
+                    text = "ساعت انتخابی: " + PersianTextUtils.formatTime(hour, minute, usePersianDigits) + " (قالب ۲۴ ساعته)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = accent.primary,
+                    fontWeight = FontWeight.Medium
+                )
                 // Quick preset times
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                 ) {
-                    listOf(8 to 0, 12 to 0, 17 to 0, 21 to 0).forEach { (h, m) ->
+                    listOf(1 to 30, 1 to 42, 8 to 0, 13 to 30, 13 to 42, 21 to 0).forEach { (h, m) ->
                         Surface(
                             onClick = { hour = h; minute = m },
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = DarkSurface
                         ) {
                             Text(
                                 text = PersianTextUtils.formatTime(h, m, usePersianDigits),
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = accent.primary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                             )
                         }
                     }
@@ -275,23 +285,35 @@ private fun TimeStepperBox(
     value: Int,
     usePersianDigits: Boolean,
     onIncrement: () -> Unit,
-    onDecrement: () -> Unit
+    onDecrement: () -> Unit,
+    onIncrementFast: (() -> Unit)? = null,
+    onDecrementFast: (() -> Unit)? = null
 ) {
     val accent = LocalAccentTheme.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = DarkSurface,
-            modifier = Modifier.width(86.dp)
+            modifier = Modifier.width(104.dp)
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(vertical = 6.dp)
+                modifier = Modifier.padding(vertical = 4.dp, horizontal = 2.dp)
             ) {
-                TextButton(onClick = onIncrement) {
-                    Text("▲", color = accent.primary)
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onIncrementFast != null) {
+                        IconButton(onClick = onIncrementFast, modifier = Modifier.size(28.dp)) {
+                            Text("+۵", style = MaterialTheme.typography.labelSmall, color = accent.primary)
+                        }
+                    }
+                    IconButton(onClick = onIncrement, modifier = Modifier.size(28.dp)) {
+                        Text("▲", color = accent.primary)
+                    }
                 }
                 Text(
                     text = PersianTextUtils.toPersianDigits("%02d".format(value), usePersianDigits),
@@ -299,8 +321,18 @@ private fun TimeStepperBox(
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold
                 )
-                TextButton(onClick = onDecrement) {
-                    Text("▼", color = accent.primary)
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onDecrementFast != null) {
+                        IconButton(onClick = onDecrementFast, modifier = Modifier.size(28.dp)) {
+                            Text("-۵", style = MaterialTheme.typography.labelSmall, color = accent.primary)
+                        }
+                    }
+                    IconButton(onClick = onDecrement, modifier = Modifier.size(28.dp)) {
+                        Text("▼", color = accent.primary)
+                    }
                 }
             }
         }

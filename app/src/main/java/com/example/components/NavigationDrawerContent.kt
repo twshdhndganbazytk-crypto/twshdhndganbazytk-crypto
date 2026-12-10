@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.validation.Tak1UserDataValidator
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DarkSurfaceElevated
@@ -372,6 +373,7 @@ private fun EditProfileDialog(
     val accent = LocalAccentTheme.current
     var name by remember { mutableStateOf(initialName) }
     var bio by remember { mutableStateOf(initialBio) }
+    var nameError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -381,10 +383,21 @@ private fun EditProfileDialog(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 FormOutlinedInput(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = {
+                        name = it
+                        nameError = null
+                    },
                     label = "نام نمایشی",
                     testTag = "profile_name_input"
                 )
+                nameError?.let { err ->
+                    Text(
+                        text = err,
+                        color = DangerRed,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("profile_name_error")
+                    )
+                }
                 FormOutlinedInput(
                     value = bio,
                     onValueChange = { bio = it },
@@ -394,7 +407,14 @@ private fun EditProfileDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(name, bio) }) {
+            TextButton(onClick = {
+                val validation = Tak1UserDataValidator.validatePersianName(name)
+                if (!validation.isValid) {
+                    nameError = validation.errorMessage
+                } else {
+                    onSave(validation.normalizedValue, bio.trim())
+                }
+            }) {
                 Text("ذخیره", color = accent.primary, fontWeight = FontWeight.Bold)
             }
         },

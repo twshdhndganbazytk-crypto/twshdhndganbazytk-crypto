@@ -713,6 +713,11 @@ class PlannerViewModel(
                     reminderScheduler.cancelReminder(tag)
                     repository.removeReminderForTarget("GOAL", savedId)
                 }
+                reminderScheduler.sendRegistrationNotification(
+                    itemType = "هدف",
+                    title = trimmed,
+                    details = "هدف با موفقیت ذخیره شد."
+                )
                 _feedback.emit(ActionFeedback.Success("هدف با موفقیت ذخیره شد."))
                 onSaved()
             } catch (e: Exception) {
@@ -729,6 +734,10 @@ class PlannerViewModel(
                 completedAt = if (newStatus == "COMPLETED") System.currentTimeMillis() else null
             )
             repository.updateGoal(updated)
+            if (newStatus == "COMPLETED") {
+                reminderScheduler.cancelReminder("goal_${goal.id}")
+                repository.removeReminderForTarget("GOAL", goal.id)
+            }
             _feedback.emit(ActionFeedback.Success("وضعیت هدف به‌روزرسانی شد."))
         }
     }
@@ -826,6 +835,11 @@ class PlannerViewModel(
                     reminderScheduler.cancelReminder(tag)
                     repository.removeReminderForTarget("HABIT", savedId)
                 }
+                reminderScheduler.sendRegistrationNotification(
+                    itemType = "عادت",
+                    title = trimmed,
+                    details = "عادت روزانه با موفقیت ذخیره شد."
+                )
                 _feedback.emit(ActionFeedback.Success("عادت با موفقیت ذخیره شد."))
                 onSaved()
             } catch (e: Exception) {
@@ -926,6 +940,11 @@ class PlannerViewModel(
                     reminderScheduler.cancelReminder(tag)
                     repository.removeReminderForTarget("ACTIVITY", savedId)
                 }
+                reminderScheduler.sendRegistrationNotification(
+                    itemType = "فعالیت",
+                    title = trimmed,
+                    details = "برای ${JalaliCalendar.formatEpochDayLabel(dateEpochDay, true)}"
+                )
                 _feedback.emit(ActionFeedback.Success("فعالیت با موفقیت ثبت شد."))
                 onSaved()
             } catch (e: Exception) {
@@ -936,7 +955,12 @@ class PlannerViewModel(
 
     fun toggleActivityComplete(activity: ActivityTaskEntity) {
         viewModelScope.launch {
+            val completing = !activity.isCompleted
             repository.toggleActivityComplete(activity)
+            if (completing) {
+                reminderScheduler.cancelReminder("activity_${activity.id}")
+                repository.removeReminderForTarget("ACTIVITY", activity.id)
+            }
         }
     }
 
@@ -1026,6 +1050,11 @@ class PlannerViewModel(
                 reminderScheduler.cancelReminder(tag)
                 repository.removeReminderForTarget("ROUTINE", savedId)
             }
+            reminderScheduler.sendRegistrationNotification(
+                itemType = "روتین",
+                title = trimmed,
+                details = "روتین روزانه با موفقیت ثبت شد."
+            )
             _feedback.emit(ActionFeedback.Success("روتین ذخیره شد."))
             onSaved()
         }
@@ -2024,6 +2053,13 @@ class PlannerViewModel(
                             outcome.deliveredAt != null -> SupportDeliveryStatus.DELIVERED.code
                             else -> SupportDeliveryStatus.SENT.code
                         }
+                        val resolvedRemote = outcome.remoteTicketId ?: existingRemoteId
+                        repository.updateSupportConversationBackendMetadata(
+                            conversationId = conv.id,
+                            status = outcome.conversationStatus ?: conv.status.takeIf { it != "LOCAL_ONLY" } ?: "new",
+                            ticketId = resolvedRemote,
+                            remoteId = resolvedRemote
+                        )
                         repository.updateSupportMessageDelivery(
                             messageId = messageId,
                             deliveryStatus = finalDelivery,
@@ -2031,13 +2067,6 @@ class PlannerViewModel(
                             remoteMessageId = outcome.remoteMessageId,
                             deliveredAt = outcome.deliveredAt,
                             readAt = outcome.readAt
-                        )
-                        val resolvedRemote = outcome.remoteTicketId ?: existingRemoteId
-                        repository.updateSupportConversationBackendMetadata(
-                            conversationId = conv.id,
-                            status = outcome.conversationStatus ?: conv.status.takeIf { it != "LOCAL_ONLY" } ?: "new",
-                            ticketId = resolvedRemote,
-                            remoteId = resolvedRemote
                         )
                         _supportBackendStatus.value = SupportBackendStatus.CONNECTED
                         if (!resolvedRemote.isNullOrBlank()) {
@@ -2428,7 +2457,34 @@ class PlannerViewModel(
     fun recordFreeRequestEmailPrepared(fullName: String, phone: String) {
         val repo = activationRepository ?: return
         viewModelScope.launch {
-            repo.recordFreeRequestPrepared(fullName = fullName, phone = phone)
+            val recorded = repo.recordFreeRequestPrepared(fullName = fullName, phone = phone)
+            if (!recorded) {
+                _feedback.emit(
+                    ActionFeedback.Error(
+                        "درخواست فعال‌سازی رایگان قبلاً برای شما ثبت شده است و امکان ثبت مجدد وجود ندارد."
+                    )
+                )
+            }
+        }
+    }
+
+    fun confirmFreeRequestSent() {
+        val repo = activationRepository ?: return
+        viewModelScope.launch {
+            val updated = repo.confirmFreeRequestSent()
+            if (updated) {
+                _feedback.emit(
+                    ActionFeedback.Success(
+                        "درخواست شما به‌عنوان ارسال‌شده ثبت شد و در انتظار بررسی قرار گرفت."
+                    )
+                )
+            } else {
+                _feedback.emit(
+                    ActionFeedback.Error(
+                        "درخواست فعال‌سازی پیش‌تر نهایی شده یا هنوز اطلاعاتی ثبت نشده است."
+                    )
+                )
+            }
         }
     }
 

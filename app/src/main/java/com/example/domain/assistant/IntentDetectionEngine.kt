@@ -266,7 +266,7 @@ class IntentDetectionEngine(
                 DetectedIntent("CATEGORY_QUERY", true, "LIST_CATEGORIES", detectedLanguage = lang)
 
             // Profile & Safe Settings
-            ((s.contains("اسم") || s.contains("نام") || s.contains("پروفایل")) && (s.contains("بذار") || s.contains("بگذار") || s.contains("تغییر") || s.contains("ویرایش"))) ->
+            (hasUserProfileNameCue(s) && (s.contains("بذار") || s.contains("بگذار") || s.contains("تغییر") || s.contains("ویرایش"))) ->
                 DetectedIntent("PROFILE_ACTION", true, "UPDATE_USER_PROFILE", detectedLanguage = lang)
             (s.contains("پروفایل") && (s.contains("نشون") || s.contains("چیه") || s.contains("بگو"))) ->
                 DetectedIntent("PROFILE_ACTION", true, "GET_USER_PROFILE", detectedLanguage = lang)
@@ -359,7 +359,8 @@ class IntentDetectionEngine(
                 lower.contains("reschedule") || (lower.contains("move") && (lower.contains("unfinished") || lower.contains("tasks"))) ->
                 DetectedIntent("PLANNING", true, "RESCHEDULE_PLAN", isSensitive = true, detectedLanguage = lang)
 
-            ((s.contains("ویرایش") || s.contains("تغییر ساعت") || s.contains("تغییر بده")) &&
+            ((s.contains("ویرایش") || s.contains("تغییر ساعت") || s.contains("تغییر بده") ||
+                (s.contains("تنظیم") && s.contains("ساعت"))) &&
                 (hasTaskEntity || s.contains("ساعت"))) || lower.contains("edit task") ->
                 DetectedIntent("TASK_ACTION", true, "EDIT_TASK", detectedLanguage = lang)
 
@@ -575,9 +576,15 @@ class IntentDetectionEngine(
     }
 
     private fun hasHabitCreationCue(s: String, lower: String): Boolean {
-        return s.startsWith("عادت") || s.contains("ساخت عادت") || s.contains("عادت جدید") ||
+        val explicitHabitKeyword = s.startsWith("عادت") || s.contains("ساخت عادت") || s.contains("عادت جدید") ||
             s.contains("ثبت عادت") || lower.contains("create habit") ||
             (s.contains("عادت") && (s.contains("بساز") || s.contains("بذار") || s.contains("اضافه کن") || s.contains("می‌خواهم") || s.contains("میخواهم")))
+        if (explicitHabitKeyword) return true
+        val dailyHabitCue = (s.contains("هر روز") || s.contains("هرروز") || s.contains("روزانه")) &&
+            (s.contains("ثبت کن") || s.contains("بساز") || s.contains("اضافه کن") || s.contains("شروع")) &&
+            !s.contains("وظیفه") && !s.contains("فعالیت") && !s.contains("کار") &&
+            !s.contains("یادآور") && !s.contains("یادآوری") && !s.contains("روتین") && !s.contains("هدف")
+        return dailyHabitCue
     }
 
     private fun isDailyPlannerSchedulingRequest(s: String, lower: String): Boolean {
@@ -630,12 +637,20 @@ class IntentDetectionEngine(
         val isQuestionOrProblem = s.contains("چطور") || s.contains("چیست") || s.contains("چیه") ||
             s.contains("کار نمی‌کند") || s.contains("کار نمیکند") || s.contains("چه کارهایی")
         if (isQuestionOrProblem) return false
+        val scheduledAddition = (s.contains("اضافه کن") || s.contains("ثبت کن")) &&
+            (s.contains("کار") || s.contains("برنامه") || s.contains("وظیفه") ||
+                s.contains("ساعت") || s.contains("فردا") || s.contains("امروز") ||
+                s.contains("پس‌فردا") || s.contains("پس فردا")) &&
+            !s.contains("هدف") && !s.contains("عادت") && !s.contains("روتین") &&
+            !s.contains("هر روز") && !s.contains("هرروز") && !s.contains("روزانه")
         return (s.startsWith("کار ") && !s.contains("در کارم")) ||
             (s.startsWith("فعالیت ") && !s.contains("چیست")) ||
             s.contains("قرار بده") ||
             s.contains("افزودن کار") || s.contains("اضافه کردن کار") || s.contains("کار جدید") ||
-            s.contains("فعالیت جدید") || s.contains("ثبت کار") ||
-            (s.contains("اضافه کن") && (s.contains("کار") || s.contains("برنامه") || s.contains("وظیفه"))) ||
+            s.contains("فعالیت جدید") || s.contains("ثبت کار") || s.contains("ثبت فعالیت") ||
+            ((s.contains("فعالیت") || s.contains("وظیفه")) &&
+                (s.contains("ثبت کن") || s.contains("اضافه کن") || s.contains("بساز") || s.contains("ایجاد کن"))) ||
+            scheduledAddition ||
             s.contains("در برنامه‌ام") || s.contains("تو برنامه‌ام") ||
             lower.startsWith("add ") || lower.contains("add task") ||
             (lower.startsWith("schedule ") && !lower.contains("my day") && !lower.contains("week")) ||
@@ -656,11 +671,11 @@ class IntentDetectionEngine(
         val lower = s.lowercase()
         val plannerCues = listOf(
             "هدف", "اهداف", "وظیفه", "فعالیت", "عادت", "روتین", "یادداشت",
-            "کار جدید", "ثبت کار", "افزودن کار", "کارهای امروز", "کارهای عقب", "کارهای من",
+            "کار جدید", "ثبت کار", "ثبت فعالیت", "افزودن کار", "کارهای امروز", "کارهای عقب", "کارهای من",
             "انجام نشده", "باقیمانده", "ناتمام", "زمان‌بندی", "بچین", "قرار بده",
             "تغییر ساعت", "تیک بزن", "جابجا", "پیشنهاد بهبود",
             "مرور", "صبحگاهی", "شبانه", "هفتگی", "بلندمدت", "اولویت", "منتقل",
-            "یادآور", "یادآوری", "یادم بنداز", "الارم", "آلارم",
+            "یادآور", "یادآوری", "یادم بنداز", "الارم", "آلارم", "زنگ بگذار", "زنگ بذار",
             "آمار", "دسته بندی", "دسته‌بندی", "پروفایل", "تنظیمات", "اعداد فارسی",
             "تاریخچه گفتگو", "تاریخچه این گفتگو", "برای بعد نگه دار",
             "برنامه روزانه", "برنامه امروز", "برنامه فردا", "برنامه سبک", "این هفته",
@@ -678,8 +693,12 @@ class IntentDetectionEngine(
         if ((s.contains("حافظه") && (s.contains("بگرد") || s.contains("جستجو") || s.contains("پیدا") || s.contains("چی یادت")))) {
             return true
         }
-        if ((s.contains("ویرایش") || s.contains("تغییر بده") || s.contains("عوض کن")) &&
-            (s.contains("کار") || s.contains("برنامه") || s.contains("ساعت") || s.contains("اسم") || s.contains("نام"))) {
+        if ((s.contains("ویرایش") || s.contains("تغییر بده") || s.contains("عوض کن") || (s.contains("تنظیم") && s.contains("ساعت"))) &&
+            (s.contains("کار") || s.contains("فعالیت") || s.contains("برنامه") || s.contains("ساعت") || hasUserProfileNameCue(s))) {
+            return true
+        }
+        if (hasUserProfileNameCue(s) &&
+            (s.contains("بذار") || s.contains("بگذار") || s.contains("تغییر") || s.contains("ویرایش"))) {
             return true
         }
         if (isGoalDetailFollowUp(s, activeTopic, recentHistory)) return true
@@ -687,6 +706,7 @@ class IntentDetectionEngine(
             return true
         }
         if (hasTaskCreationCue(s)) return true
+        if (hasHabitCreationCue(s, lower)) return true
         if (s.contains("برنامه") && !s.contains("برنامه اجرایی") && !s.contains("فروشگاه") &&
             !s.contains("بدون برنامه") && !s.contains("تمرین") && !s.contains("ورزش") && !s.contains("غذا")) {
             return true
@@ -696,12 +716,21 @@ class IntentDetectionEngine(
     }
 
     private fun isPureReminderCreationRequest(s: String, lower: String): Boolean {
-        val mentionsReminder = s.contains("یادآور") || s.contains("یادم بنداز") || s.contains("یادآوری کن") ||
+        val mentionsReminder = s.contains("یادآور") || s.contains("یادم بنداز") || s.contains("یادآوری") ||
+            s.contains("زنگ بگذار") || s.contains("زنگ بذار") || s.contains("آلارم") ||
             lower.contains("remind me") || lower.contains("set reminder") || lower.contains("create reminder")
         if (!mentionsReminder) return false
-        val mentionsTaskOrGoal = s.contains("کار") || s.contains("فعالیت") || s.contains("وظیفه") ||
-            s.contains("هدف") || s.contains("عادت") || s.contains("برنامه") ||
-            lower.contains("task") || lower.contains("activity")
-        return !mentionsTaskOrGoal
+        val isExplicitOtherEntityCreation = s.contains("ثبت کار") || s.contains("افزودن کار") ||
+            s.contains("کار جدید") || s.contains("ثبت فعالیت") || s.contains("فعالیت جدید") ||
+            s.contains("در برنامه‌ام") || s.contains("تو برنامه‌ام") || s.contains("قرار بده") ||
+            s.contains("ثبت هدف") || s.contains("هدف جدید") || s.contains("ساخت هدف") ||
+            s.contains("عادت جدید") || s.contains("ثبت عادت") ||
+            lower.contains("create task") || lower.contains("add task")
+        return !isExplicitOtherEntityCreation
+    }
+
+    private fun hasUserProfileNameCue(s: String): Boolean {
+        if (s.contains("پروفایل")) return true
+        return Regex("(?<![\\p{L}\\p{N}])(اسم|اسمم|نام|نامم)(?![\\p{L}\\p{N}])").containsMatchIn(s)
     }
 }

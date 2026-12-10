@@ -10,6 +10,7 @@ import com.example.domain.assistant.action.LiteRtToolExecutor
 import com.example.domain.assistant.action.LiteRtToolInvocationResult
 import com.example.domain.assistant.action.Tak1ActionEngine
 import com.example.domain.assistant.action.Tak1LiteRtToolBridge
+import com.example.notifications.ReminderScheduler
 import com.example.utilities.PersianTextUtils
 import com.example.utilities.ServiceAvailabilityProvider
 import kotlinx.coroutines.CancellationException
@@ -35,7 +36,8 @@ class ConversationEngine(
     repository: PlannerRepository? = null,
     preferencesRepository: UserPreferencesRepository? = null,
     appContext: Context? = null,
-    tak1ActionEngine: Tak1ActionEngine? = null
+    tak1ActionEngine: Tak1ActionEngine? = null,
+    reminderScheduler: ReminderScheduler? = null
 ) {
     private val resolvedActionEngine: Tak1ActionEngine? = tak1ActionEngine ?: repository?.let { repo ->
         Tak1ActionEngine(
@@ -50,7 +52,8 @@ class ConversationEngine(
             memoryManager = memoryManager,
             toolRouter = toolRouter,
             preferencesRepository = preferencesRepository,
-            appContext = appContext
+            appContext = appContext,
+            reminderScheduler = reminderScheduler
         )
     }
 
@@ -652,6 +655,7 @@ class ConversationEngine(
                 }
             }
         }
+        val hasExplicitToday = norm.contains("امروز") || norm.lowercase().contains("today")
         val daysOffset = when {
             params?.has("days_offset") == true -> params.optInt("days_offset", 0)
             params?.has("daysFromNow") == true -> params.optInt("daysFromNow", 0)
@@ -668,7 +672,9 @@ class ConversationEngine(
             .replace(Regex("(?:ساعت|at)\\s*\\d{1,2}(?:[:.]\\d{1,2})?"), " ")
             .replace(Regex("\\d{1,2}:\\d{1,2}"), " ")
             .replace(Regex("(?<![\\p{L}\\p{N}])(فردا|امروز|پس‌فردا|پس فردا|صبح|عصر|شب|هر روز|روزانه)(?![\\p{L}\\p{N}])"), " ")
-            .replace(Regex("(?<![\\p{L}\\p{N}])(یادآور|یادآوری|یادم بنداز|بذار|بگذار|ثبت کن|تنظیم کن|برام|برای من|تغییر بده|ویرایش کن|لطفاً|لطفا|رو|را|کن|به)(?![\\p{L}\\p{N}])"), " ")
+            .replace(Regex("(?<![\\p{L}\\p{N}])(یادآور|یادآوری|یادم بنداز|زنگ بگذار|زنگ بذار|زنگ|آلارم|بذار|بگذار|ثبت کن|تنظیم کن|برام|برای من|تغییر بده|ویرایش کن|لطفاً|لطفا|رو|را|کن|که|به|دارم)(?![\\p{L}\\p{N}])"), " ")
+            .replace("،", " ")
+            .replace(".", " ")
             .replace(Regex("\\s+"), " ")
             .trim()
             .takeIf { it.isNotBlank() }
@@ -678,6 +684,7 @@ class ConversationEngine(
             "hour" to hour,
             "minute" to (minute ?: 0),
             "days_offset" to daysOffset,
+            "has_explicit_today" to hasExplicitToday,
             "is_daily" to isDaily,
             "require_explicit_time" to requireExplicitTime
         )

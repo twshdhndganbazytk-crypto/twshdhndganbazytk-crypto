@@ -181,8 +181,8 @@ class PlanYarApplication : Application() {
     val intentDetectionEngine: IntentDetectionEngine by lazy { IntentDetectionEngine(aiProvider) }
     val planningEngine: PlanningEngine by lazy { PlanningEngine(repository) }
     val taskManagementEngine: TaskManagementEngine by lazy { TaskManagementEngine(repository, reminderScheduler) }
-    val habitEngine: HabitEngine by lazy { HabitEngine(repository) }
-    val goalManagementEngine: GoalManagementEngine by lazy { GoalManagementEngine(repository) }
+    val habitEngine: HabitEngine by lazy { HabitEngine(repository, reminderScheduler) }
+    val goalManagementEngine: GoalManagementEngine by lazy { GoalManagementEngine(repository, reminderScheduler) }
     val dailyReviewEngine: DailyReviewEngine by lazy { DailyReviewEngine(repository) }
     val weeklyReviewEngine: WeeklyReviewEngine by lazy { WeeklyReviewEngine(repository) }
     val recommendationEngine: RecommendationEngine by lazy { RecommendationEngine(repository) }
@@ -214,7 +214,8 @@ class PlanYarApplication : Application() {
             localLLMEngine = localLLMEngine,
             repository = repository,
             preferencesRepository = preferencesRepository,
-            appContext = this
+            appContext = this,
+            reminderScheduler = reminderScheduler
         )
     }
 

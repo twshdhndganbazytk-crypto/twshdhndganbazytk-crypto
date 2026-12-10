@@ -7,7 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import com.example.BuildConfig
-import com.example.domain.activation.Tak1PhoneNormalizer
+import com.example.domain.validation.Tak1UserDataValidator
 import com.example.features.activation.Tak1RedBankConfig
 import com.example.utilities.PersianTextUtils
 
@@ -39,6 +39,16 @@ data class FreeActivationValidationResult(
     val normalizedPhone: String,
     val nameError: String? = null,
     val phoneError: String? = null
+)
+
+data class BugReportValidationResult(
+    val isValid: Boolean,
+    val normalizedName: String,
+    val normalizedPhone: String,
+    val normalizedDescription: String,
+    val nameError: String? = null,
+    val phoneError: String? = null,
+    val descriptionError: String? = null
 )
 
 sealed interface EmailLaunchOutcome {
@@ -121,38 +131,67 @@ object Tak1SupportContactHelper {
         rawName: String,
         rawPhone: String
     ): FreeActivationValidationResult {
-        val normalizedNameRaw = rawName.trim()
-            .replace('ي', 'ی')
-            .replace('ك', 'ک')
-            .replace('ى', 'ی')
-            .replace(Regex("\\s+"), " ")
+        val nameResult = Tak1UserDataValidator.validatePersianName(rawName)
+        val phoneResult = Tak1UserDataValidator.validateIranMobile(rawPhone)
 
-        val nameError = when {
-            normalizedNameRaw.isBlank() -> "لطفاً نام و نام خانوادگی خود را وارد کنید."
-            normalizedNameRaw.length < 2 -> "نام و نام خانوادگی باید حداقل ۲ کاراکتر باشد."
-            normalizedNameRaw.length > 80 -> "نام و نام خانوادگی نباید بیش از ۸۰ کاراکتر باشد."
-            normalizedNameRaw.any { ch ->
-                val isLatin = ch in 'a'..'z' || ch in 'A'..'Z'
-                val isDigit = ch in '0'..'9' || ch in '\u06F0'..'\u06F9' || ch in '\u0660'..'\u0669'
-                isLatin || isDigit
-            } -> "لطفاً نام را به زبان فارسی و بدون ارقام یا حروف انگلیسی وارد کنید."
+        return FreeActivationValidationResult(
+            isValid = nameResult.isValid && phoneResult.isValid,
+            normalizedName = nameResult.normalizedValue,
+            normalizedPhone = if (phoneResult.isValid) phoneResult.normalizedValue else "",
+            nameError = nameResult.errorMessage,
+            phoneError = phoneResult.errorMessage
+        )
+    }
+
+    fun validateBugReportInput(
+        rawName: String,
+        rawPhone: String,
+        rawDescription: String
+    ): BugReportValidationResult {
+        val nameResult = Tak1UserDataValidator.validatePersianName(rawName)
+        val phoneResult = Tak1UserDataValidator.validateIranMobile(rawPhone)
+        val cleanDescription = rawDescription.trim().replace(Regex("\\s+"), " ")
+        val descriptionError = when {
+            cleanDescription.isBlank() -> "لطفاً شرح مشکل را وارد کنید."
+            cleanDescription.length < 10 -> "شرح مشکل باید حداقل ۱۰ کاراکتر باشد تا بررسی دقیق انجام شود."
+            cleanDescription.length > 500 -> "شرح مشکل نباید بیش از ۵۰۰ کاراکتر باشد."
             else -> null
         }
 
-        val normalizedPhoneDigits = normalizeStrict11DigitPhone(rawPhone)
-        val phoneError = if (normalizedPhoneDigits == null) {
-            "لطفاً شماره تماس معتبر ۱۱ رقمی (شروع با ۰۹) وارد کنید."
-        } else {
-            null
-        }
-
-        return FreeActivationValidationResult(
-            isValid = nameError == null && phoneError == null,
-            normalizedName = normalizedNameRaw,
-            normalizedPhone = normalizedPhoneDigits.orEmpty(),
-            nameError = nameError,
-            phoneError = phoneError
+        return BugReportValidationResult(
+            isValid = nameResult.isValid && phoneResult.isValid && descriptionError == null,
+            normalizedName = nameResult.normalizedValue,
+            normalizedPhone = if (phoneResult.isValid) phoneResult.normalizedValue else "",
+            normalizedDescription = cleanDescription,
+            nameError = nameResult.errorMessage,
+            phoneError = phoneResult.errorMessage,
+            descriptionError = descriptionError
         )
+    }
+
+    fun buildBugReportMessageBody(
+        fullName: String,
+        phone11Digits: String,
+        problemDescription: String,
+        versionName: String = BuildConfig.VERSION_NAME
+    ): String {
+        val persianVersion = PersianTextUtils.toPersianDigits(versionName)
+        return """
+سلام، وقت بخیر
+
+من از کاربران برنامه همراه تک۱ هستم و گزارش مشکل زیر را ارسال می‌کنم:
+
+نام و نام خانوادگی: ${fullName.trim()}
+شماره تماس ۱۱ رقمی: ${phone11Digits.trim()}
+
+شرح مشکل:
+${problemDescription.trim()}
+
+نسخه برنامه: $persianVersion
+
+با تشکر
+کاربر همراه تک۱
+""".trimIndent()
     }
 
     /**
@@ -160,14 +199,8 @@ object Tak1SupportContactHelper {
      * Rejects 10-digit, 12-digit, letters, or invalid symbols.
      */
     fun normalizeStrict11DigitPhone(rawPhone: String): String? {
-        val trimmed = rawPhone.trim()
-        if (trimmed.isEmpty()) return null
-        for (ch in trimmed) {
-            val isDigit = (ch in '0'..'9') || (ch in '\u06F0'..'\u06F9') || (ch in '\u0660'..'\u0669')
-            if (!isDigit) return null
-        }
-        val ascii = Tak1PhoneNormalizer.normalizeDigitsOnly(trimmed)
-        return ascii.takeIf { LOCAL_IRAN_MOBILE_11_REGEX.matches(it) }
+        val result = Tak1UserDataValidator.validateIranMobile(rawPhone)
+        return result.normalizedValue.takeIf { result.isValid && LOCAL_IRAN_MOBILE_11_REGEX.matches(it) }
     }
 
     fun buildFreeActivationRequestMessage(

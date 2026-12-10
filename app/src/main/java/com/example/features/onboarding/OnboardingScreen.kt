@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.components.OnboardingIllustration
+import com.example.domain.validation.Tak1UserDataValidator
 import com.example.notifications.NotificationHelper
 import com.example.ui.theme.DarkBackground
 import com.example.ui.theme.DarkSurface
@@ -206,7 +207,7 @@ fun OnboardingScreen(
                         OutlinedTextField(
                             value = phoneNumber,
                             onValueChange = { phoneNumber = it; errorMessage = null },
-                            placeholder = { Text("شماره موبایل (مثلا ۰۹۳۳۹۵۰۹۶۹۱)", color = TextMuted) },
+                            placeholder = { Text("شماره موبایل (مثلا ۰۹۱۲۳۴۵۶۷۸۹)", color = TextMuted) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -233,11 +234,12 @@ fun OnboardingScreen(
 
                         Button(
                             onClick = {
-                                val cleaned = PersianTextUtils.toEnglishDigits(phoneNumber).trim()
-                                if (cleaned.length < 10) {
-                                    errorMessage = "لطفاً شماره موبایل معتبر وارد کنید."
+                                val phoneValidation = Tak1UserDataValidator.validateIranMobile(phoneNumber)
+                                if (!phoneValidation.isValid) {
+                                    errorMessage = phoneValidation.errorMessage
                                     return@Button
                                 }
+                                phoneNumber = phoneValidation.normalizedValue
                                 // Request notification permission first before sending code
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                     if (!NotificationHelper.hasNotificationPermission(context)) {
@@ -453,12 +455,12 @@ fun OnboardingScreen(
 
                         Button(
                             onClick = {
-                                val name = fullName.trim()
-                                if (name.isBlank()) {
-                                    errorMessage = "لطفاً نام و نام خانوادگی را وارد کنید."
+                                val nameValidation = Tak1UserDataValidator.validatePersianName(fullName)
+                                if (!nameValidation.isValid) {
+                                    errorMessage = nameValidation.errorMessage
                                     return@Button
                                 }
-                                onFinishWithProfile(name)
+                                onFinishWithProfile(nameValidation.normalizedValue)
                             },
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(

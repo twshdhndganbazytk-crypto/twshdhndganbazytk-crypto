@@ -87,6 +87,32 @@ class ReminderScheduler(private val context: Context) {
         return "alarm_daily:$uniqueTag"
     }
 
+    fun scheduleSnoozeReminder(
+        uniqueTag: String,
+        notificationId: Int,
+        title: String,
+        message: String,
+        delayMillis: Long = 5 * 60 * 1000L
+    ): String {
+        val triggerMillis = System.currentTimeMillis() + delayMillis.coerceAtLeast(10_000L)
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = triggerMillis }
+        val snoozeHour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+        val snoozeMinute = cal.get(java.util.Calendar.MINUTE)
+        val snoozeTag = if (uniqueTag.startsWith("snooze_")) uniqueTag else "snooze_$uniqueTag"
+
+        scheduleAlarmInternal(
+            uniqueTag = snoozeTag,
+            notificationId = notificationId,
+            title = title,
+            message = message,
+            triggerMillis = triggerMillis,
+            isDaily = false,
+            hour = snoozeHour,
+            minute = snoozeMinute
+        )
+        return "alarm_snooze:$snoozeTag"
+    }
+
     fun cancelReminder(uniqueTag: String) {
         val am = alarmManager
         val intent = Intent(appContext, AlarmReceiver::class.java).apply {
@@ -112,6 +138,15 @@ class ReminderScheduler(private val context: Context) {
             notificationId = 9999,
             title = "یادآور آزمایشی همراه تک1",
             body = "سیستم اعلان‌های محلی و AlarmManager با موفقیت فعال است و سر ساعت یادآورها را نمایش می‌دهد."
+        )
+    }
+
+    fun sendRegistrationNotification(itemType: String, title: String, details: String = "") {
+        NotificationHelper.showRegistrationNotification(
+            context = appContext,
+            itemType = itemType,
+            title = title,
+            details = details
         )
     }
 

@@ -1,6 +1,5 @@
 package com.example.features.drawer
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,7 +8,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,7 +21,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,7 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
@@ -45,6 +41,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.TouchApp
@@ -63,7 +60,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,12 +78,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.activation.Tak1ActivationRepository
 import com.example.data.activation.Tak1ActivationState
 import com.example.data.activation.Tak1FreeRequestStatus
 import com.example.ui.theme.DangerRed
@@ -101,6 +97,11 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarningOrange
 
+enum class FreeActivationChannel {
+    EMAIL,
+    EITAA
+}
+
 enum class FreeActivationFlowStep {
     FORM,
     EMAIL_GUIDE,
@@ -110,7 +111,9 @@ enum class FreeActivationFlowStep {
 @Composable
 fun FreeActivationRequestFlow(
     activationState: Tak1ActivationState,
+    preferredChannel: FreeActivationChannel? = null,
     onRecordFreeRequestPrepared: (fullName: String, phone: String) -> Unit,
+    onConfirmFreeRequestSent: () -> Unit = {},
     onOpenActivationScreen: () -> Unit,
     onFeedbackBanner: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -118,14 +121,33 @@ fun FreeActivationRequestFlow(
     val context = LocalContext.current
     val accent = LocalAccentTheme.current
 
-    var unlockName by rememberSaveable { mutableStateOf("") }
-    var unlockPhone by rememberSaveable { mutableStateOf("") }
+    val isDuplicateBlocked = activationState.isActivated ||
+        activationState.freeRequestStatus in Tak1ActivationRepository.LOCKED_FREE_REQUEST_STATUSES
+
+    var unlockName by rememberSaveable(activationState.freeRequestName) {
+        mutableStateOf(activationState.freeRequestName)
+    }
+    var unlockPhone by rememberSaveable(activationState.freeRequestPhone) {
+        mutableStateOf(activationState.freeRequestPhone)
+    }
     var nameError by remember { mutableStateOf<String?>(null) }
     var phoneError by remember { mutableStateOf<String?>(null) }
 
-    var preparedName by rememberSaveable { mutableStateOf("") }
-    var preparedPhone by rememberSaveable { mutableStateOf("") }
-    var preparedMessage by rememberSaveable { mutableStateOf("") }
+    var preparedMessage by rememberSaveable {
+        mutableStateOf(
+            if (activationState.freeRequestName.isNotBlank() &&
+                activationState.freeRequestPhone.isNotBlank() &&
+                activationState.freeRequestStatus == Tak1FreeRequestStatus.EMAIL_READY
+            ) {
+                Tak1SupportContactHelper.buildFreeActivationRequestMessage(
+                    fullName = activationState.freeRequestName,
+                    phone11Digits = activationState.freeRequestPhone
+                )
+            } else {
+                ""
+            }
+        )
+    }
 
     var showMethodChooser by rememberSaveable { mutableStateOf(false) }
     var currentStep by rememberSaveable { mutableStateOf(FreeActivationFlowStep.FORM) }
@@ -143,6 +165,32 @@ fun FreeActivationRequestFlow(
 
     val pendingUserSendStatus = "در انتظار ارسال توسط کاربر"
 
+    fun openEmailStep() {
+        val outcome = Tak1SupportContactHelper.launchEmailClient(
+            context = context,
+            email = Tak1SupportContactHelper.SUPPORT_EMAIL,
+            subject = Tak1SupportContactHelper.FREE_ACTIVATION_EMAIL_SUBJECT,
+            body = preparedMessage
+        )
+        when (outcome) {
+            EmailLaunchOutcome.Opened -> {
+                emailAppMissing = false
+                emailLaunchedOnce = true
+            }
+            EmailLaunchOutcome.NoEmailAppInstalled -> {
+                emailAppMissing = true
+                emailLaunchedOnce = false
+            }
+        }
+        currentStep = FreeActivationFlowStep.EMAIL_GUIDE
+    }
+
+    fun openEitaaStep() {
+        isRequestTextCopied = false
+        eitaaLaunchNotice = null
+        currentStep = FreeActivationFlowStep.EITAA_GUIDE
+    }
+
     LazyColumn(
         modifier = modifier
             .fillMaxWidth()
@@ -154,52 +202,64 @@ fun FreeActivationRequestFlow(
             FreeActivationFlowStep.FORM -> {
                 item(key = "free_form") {
                     FreeActivationFormCard(
-                            activationState = activationState,
-                            unlockName = unlockName,
-                            unlockPhone = unlockPhone,
-                            nameError = nameError,
-                            phoneError = phoneError,
-                            preparedMessage = preparedMessage,
-                            accentPrimary = accent.primary,
-                            accentGradient = accent.gradient,
-                            onNameChange = {
-                                unlockName = it
-                                nameError = null
-                            },
-                            onPhoneChange = {
-                                if (it.length <= 15) {
-                                    unlockPhone = it
-                                    phoneError = null
-                                }
-                            },
-                            onSubmit = {
-                                val validation = Tak1SupportContactHelper.validateFreeActivationInput(
-                                    rawName = unlockName,
-                                    rawPhone = unlockPhone
+                        activationState = activationState,
+                        isDuplicateBlocked = isDuplicateBlocked,
+                        preferredChannel = preferredChannel,
+                        unlockName = unlockName,
+                        unlockPhone = unlockPhone,
+                        nameError = nameError,
+                        phoneError = phoneError,
+                        preparedMessage = preparedMessage,
+                        accentPrimary = accent.primary,
+                        accentGradient = accent.gradient,
+                        onNameChange = {
+                            unlockName = it
+                            nameError = null
+                        },
+                        onPhoneChange = {
+                            if (it.length <= 15) {
+                                unlockPhone = it
+                                phoneError = null
+                            }
+                        },
+                        onSubmit = {
+                            if (isDuplicateBlocked) {
+                                onFeedbackBanner("درخواست فعال‌سازی رایگان قبلاً برای شما ثبت شده است.")
+                                return@FreeActivationFormCard
+                            }
+                            val validation = Tak1SupportContactHelper.validateFreeActivationInput(
+                                rawName = unlockName,
+                                rawPhone = unlockPhone
+                            )
+                            nameError = validation.nameError
+                            phoneError = validation.phoneError
+                            if (validation.isValid) {
+                                preparedMessage = Tak1SupportContactHelper.buildFreeActivationRequestMessage(
+                                    fullName = validation.normalizedName,
+                                    phone11Digits = validation.normalizedPhone
                                 )
-                                nameError = validation.nameError
-                                phoneError = validation.phoneError
-                                if (validation.isValid) {
-                                    preparedName = validation.normalizedName
-                                    preparedPhone = validation.normalizedPhone
-                                    preparedMessage = Tak1SupportContactHelper.buildFreeActivationRequestMessage(
-                                        fullName = validation.normalizedName,
-                                        phone11Digits = validation.normalizedPhone
-                                    )
-                                    isRequestTextCopied = false
-                                    emailAppMissing = false
-                                    emailLaunchedOnce = false
-                                    eitaaLaunchNotice = null
-                                    onRecordFreeRequestPrepared(validation.normalizedName, validation.normalizedPhone)
-                                    showMethodChooser = true
+                                isRequestTextCopied = false
+                                emailAppMissing = false
+                                emailLaunchedOnce = false
+                                eitaaLaunchNotice = null
+                                onRecordFreeRequestPrepared(validation.normalizedName, validation.normalizedPhone)
+                                when (preferredChannel) {
+                                    FreeActivationChannel.EMAIL -> openEmailStep()
+                                    FreeActivationChannel.EITAA -> openEitaaStep()
+                                    null -> showMethodChooser = true
                                 }
-                            },
-                            onReopenMethodChooser = {
-                                if (preparedMessage.isNotBlank()) {
-                                    showMethodChooser = true
-                                }
-                            },
-                            onOpenActivationScreen = onOpenActivationScreen
+                            }
+                        },
+                        onReopenMethodChooser = {
+                            if (!isDuplicateBlocked && preparedMessage.isNotBlank()) {
+                                showMethodChooser = true
+                            }
+                        },
+                        onConfirmSent = {
+                            onConfirmFreeRequestSent()
+                            onFeedbackBanner("ارسال درخواست ثبت شد و در وضعیت بررسی پشتیبانی قرار گرفت.")
+                        },
+                        onOpenActivationScreen = onOpenActivationScreen
                     )
                 }
             }
@@ -207,59 +267,32 @@ fun FreeActivationRequestFlow(
             FreeActivationFlowStep.EMAIL_GUIDE -> {
                 item(key = "free_email_guide") {
                     FreeActivationEmailGuideCard(
-                            supportEmail = Tak1SupportContactHelper.SUPPORT_EMAIL,
-                            subject = Tak1SupportContactHelper.FREE_ACTIVATION_EMAIL_SUBJECT,
-                            requestText = preparedMessage,
-                            statusText = pendingUserSendStatus,
-                            emailAppMissing = emailAppMissing,
-                            emailLaunchedOnce = emailLaunchedOnce,
-                            accentPrimary = accent.primary,
-                            onRetryOpenEmail = {
-                                val outcome = Tak1SupportContactHelper.launchEmailClient(
-                                    context = context,
-                                    email = Tak1SupportContactHelper.SUPPORT_EMAIL,
-                                    subject = Tak1SupportContactHelper.FREE_ACTIVATION_EMAIL_SUBJECT,
-                                    body = preparedMessage
+                        subject = Tak1SupportContactHelper.FREE_ACTIVATION_EMAIL_SUBJECT,
+                        requestText = preparedMessage,
+                        statusText = pendingUserSendStatus,
+                        emailAppMissing = emailAppMissing,
+                        emailLaunchedOnce = emailLaunchedOnce,
+                        accentPrimary = accent.primary,
+                        onRetryOpenEmail = { openEmailStep() },
+                        onCopyRequestText = {
+                            if (Tak1SupportContactHelper.copyToClipboard(
+                                    context,
+                                    "متن درخواست فعال‌سازی رایگان",
+                                    preparedMessage
                                 )
-                                when (outcome) {
-                                    EmailLaunchOutcome.Opened -> {
-                                        emailAppMissing = false
-                                        emailLaunchedOnce = true
-                                    }
-                                    EmailLaunchOutcome.NoEmailAppInstalled -> {
-                                        emailAppMissing = true
-                                        emailLaunchedOnce = false
-                                    }
-                                }
-                            },
-                            onCopyEmail = {
-                                if (Tak1SupportContactHelper.copyToClipboard(
-                                        context,
-                                        "ایمیل پشتیبانی همراه تک۱",
-                                        Tak1SupportContactHelper.SUPPORT_EMAIL
-                                    )
-                                ) {
-                                    onFeedbackBanner("آدرس ایمیل پشتیبانی در کلیپ‌بورد کپی شد ✓")
-                                }
-                            },
-                            onCopyRequestText = {
-                                if (Tak1SupportContactHelper.copyToClipboard(
-                                        context,
-                                        "متن درخواست فعال‌سازی رایگان",
-                                        preparedMessage
-                                    )
-                                ) {
-                                    onFeedbackBanner("متن با موفقیت کپی شد.")
-                                }
-                            },
-                            onSwitchToEitaa = {
-                                isRequestTextCopied = false
-                                eitaaLaunchNotice = null
-                                currentStep = FreeActivationFlowStep.EITAA_GUIDE
-                            },
-                            onBackToForm = {
-                                currentStep = FreeActivationFlowStep.FORM
+                            ) {
+                                onFeedbackBanner("متن با موفقیت کپی شد.")
                             }
+                        },
+                        onConfirmSent = {
+                            onConfirmFreeRequestSent()
+                            currentStep = FreeActivationFlowStep.FORM
+                            onFeedbackBanner("وضعیت درخواست به «ارسال‌شده / در انتظار بررسی» تغییر یافت.")
+                        },
+                        onSwitchToEitaa = { openEitaaStep() },
+                        onBackToForm = {
+                            currentStep = FreeActivationFlowStep.FORM
+                        }
                     )
                 }
             }
@@ -275,9 +308,9 @@ fun FreeActivationRequestFlow(
                         accentPrimary = accent.primary,
                         onCopyRequestText = {
                             val copied = Tak1SupportContactHelper.copyToClipboard(
-                                context = context,
-                                label = "متن درخواست فعال‌سازی رایگان همراه تک۱",
-                                text = preparedMessage
+                                context,
+                                "متن درخواست فعال‌سازی رایگان همراه تک۱",
+                                preparedMessage
                             )
                             if (copied) {
                                 isRequestTextCopied = true
@@ -299,15 +332,22 @@ fun FreeActivationRequestFlow(
                                 EitaaLaunchOutcome.OpenedInEitaa ->
                                     "برنامه ایتا باز شد. پس از ورود به گفت‌وگوی پشتیبانی، متن را Paste و ارسال کنید."
                                 EitaaLaunchOutcome.OpenedInBrowser ->
-                                    "برنامه ایتا نصب نیست؛ لینک پشتیبانی در مرورگر باز می‌شود. پس از ورود به گفت‌وگو، متن را Paste و ارسال کنید."
+                                    "برنامه ایتا نصب نیست؛ صفحه پشتیبانی در مرورگر باز می‌شود. پس از ورود به گفت‌وگو، متن را Paste و ارسال کنید."
                                 EitaaLaunchOutcome.Failed ->
-                                    "امکان باز کردن خودکار مرورگر یا ایتا فراهم نشد. لینک ${Tak1SupportContactHelper.EITAA_URL} را کپی و در مرورگر یا ایتا باز کنید."
+                                    "امکان باز کردن خودکار مرورگر یا ایتا فراهم نشد. لطفاً وضعیت برنامه ایتا یا مرورگر گوشی را بررسی کنید."
                             }
                         }
                     )
                 }
                 item(key = "eitaa_step_3_card") {
-                    EitaaStep3PasteGuideCard(accentPrimary = accent.primary)
+                    EitaaStep3PasteGuideCard(
+                        accentPrimary = accent.primary,
+                        onConfirmSent = {
+                            onConfirmFreeRequestSent()
+                            currentStep = FreeActivationFlowStep.FORM
+                            onFeedbackBanner("وضعیت درخواست به «ارسال‌شده / در انتظار بررسی» تغییر یافت.")
+                        }
+                    )
                 }
                 item(key = "eitaa_actions_row") {
                     EitaaBottomActionsRow(
@@ -326,29 +366,11 @@ fun FreeActivationRequestFlow(
             accentSecondary = accent.secondary,
             onChooseEmail = {
                 showMethodChooser = false
-                val outcome = Tak1SupportContactHelper.launchEmailClient(
-                    context = context,
-                    email = Tak1SupportContactHelper.SUPPORT_EMAIL,
-                    subject = Tak1SupportContactHelper.FREE_ACTIVATION_EMAIL_SUBJECT,
-                    body = preparedMessage
-                )
-                when (outcome) {
-                    EmailLaunchOutcome.Opened -> {
-                        emailAppMissing = false
-                        emailLaunchedOnce = true
-                    }
-                    EmailLaunchOutcome.NoEmailAppInstalled -> {
-                        emailAppMissing = true
-                        emailLaunchedOnce = false
-                    }
-                }
-                currentStep = FreeActivationFlowStep.EMAIL_GUIDE
+                openEmailStep()
             },
             onChooseEitaa = {
                 showMethodChooser = false
-                isRequestTextCopied = false
-                eitaaLaunchNotice = null
-                currentStep = FreeActivationFlowStep.EITAA_GUIDE
+                openEitaaStep()
             },
             onDismiss = {
                 showMethodChooser = false
@@ -360,6 +382,8 @@ fun FreeActivationRequestFlow(
 @Composable
 private fun FreeActivationFormCard(
     activationState: Tak1ActivationState,
+    isDuplicateBlocked: Boolean,
+    preferredChannel: FreeActivationChannel?,
     unlockName: String,
     unlockPhone: String,
     nameError: String?,
@@ -371,11 +395,52 @@ private fun FreeActivationFormCard(
     onPhoneChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onReopenMethodChooser: () -> Unit,
+    onConfirmSent: () -> Unit,
     onOpenActivationScreen: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Honest Status Card when a request was prepared in this session or saved earlier
-        if (preparedMessage.isNotBlank() || !activationState.isActivated && activationState.freeRequestPhone.isNotBlank()) {
+        if (isDuplicateBlocked) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = SuccessGreen.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("free_request_locked_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = SuccessGreen,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = if (activationState.isActivated) {
+                                "اشتراک هوش مصنوعی همراه تک۱ فعال است"
+                            } else {
+                                "وضعیت درخواست: ${activationState.freeRequestStatus.persianLabel}"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = SuccessGreen,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "برای هر کاربر تنها یک درخواست فعال‌سازی رایگان قابل ثبت است و امکان ارسال درخواست تکراری وجود ندارد.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        } else if (preparedMessage.isNotBlank() ||
+            activationState.freeRequestStatus == Tak1FreeRequestStatus.EMAIL_READY
+        ) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = WarningOrange.copy(alpha = 0.12f),
@@ -384,37 +449,64 @@ private fun FreeActivationFormCard(
                     .fillMaxWidth()
                     .testTag("free_request_pending_status_card")
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Schedule,
-                        contentDescription = null,
-                        tint = WarningOrange,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Schedule,
+                            contentDescription = null,
+                            tint = WarningOrange,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "وضعیت درخواست: در انتظار ارسال توسط کاربر",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = WarningOrange,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "لطفاً روش ارسال درخواست را انتخاب کنید و پس از ارسال پیام در ایمیل یا ایتا، دکمه تأیید زیر را بزنید.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                        if (preparedMessage.isNotBlank()) {
+                            TextButton(
+                                onClick = onReopenMethodChooser,
+                                modifier = Modifier.testTag("reopen_method_chooser_button")
+                            ) {
+                                Text("انتخاب روش", color = accentPrimary, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onConfirmSent,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("confirm_free_request_sent_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = SuccessGreen,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "وضعیت درخواست: در انتظار ارسال توسط کاربر",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = WarningOrange,
+                            text = "ارسال را انجام دادم",
+                            color = SuccessGreen,
                             fontWeight = FontWeight.Bold
                         )
-                        Text(
-                            text = "لطفاً روش ارسال درخواست را انتخاب کنید و پیام را ارسال نمایید.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                    }
-                    if (preparedMessage.isNotBlank()) {
-                        TextButton(
-                            onClick = onReopenMethodChooser,
-                            modifier = Modifier.testTag("reopen_method_chooser_button")
-                        ) {
-                            Text("انتخاب روش", color = accentPrimary, fontWeight = FontWeight.Bold)
-                        }
                     }
                 }
             }
@@ -458,7 +550,14 @@ private fun FreeActivationFormCard(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "نام و شماره تماس ۱۱ رقمی خود را وارد کنید تا متن درخواست آماده شود.",
+                            text = when (preferredChannel) {
+                                FreeActivationChannel.EMAIL ->
+                                    "نام فارسی و شماره ۱۱ رقمی خود را وارد کنید تا ایمیل آماده شود."
+                                FreeActivationChannel.EITAA ->
+                                    "نام فارسی و شماره ۱۱ رقمی خود را وارد کنید تا متن پیام ایتا آماده شود."
+                                null ->
+                                    "نام فارسی و شماره تماس ۱۱ رقمی خود را وارد کنید تا متن درخواست آماده شود."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -482,6 +581,7 @@ private fun FreeActivationFormCard(
                 OutlinedTextField(
                     value = unlockName,
                     onValueChange = onNameChange,
+                    enabled = !isDuplicateBlocked,
                     label = { Text("نام و نام خانوادگی") },
                     placeholder = { Text("مثال: علی رضایی") },
                     singleLine = true,
@@ -505,6 +605,7 @@ private fun FreeActivationFormCard(
                 OutlinedTextField(
                     value = unlockPhone,
                     onValueChange = onPhoneChange,
+                    enabled = !isDuplicateBlocked,
                     label = { Text("شماره تماس ۱۱ رقمی") },
                     placeholder = { Text("مثال: ۰۹۱۲۳۴۵۶۷۸۹") },
                     singleLine = true,
@@ -519,7 +620,7 @@ private fun FreeActivationFormCard(
                             )
                         } else {
                             Text(
-                                text = "شماره باید ۱۱ رقمی و با ۰۹ شروع شود.",
+                                text = "شماره باید دقیقاً ۱۱ رقم و با ۰۹ شروع شود.",
                                 color = TextMuted
                             )
                         }
@@ -533,9 +634,12 @@ private fun FreeActivationFormCard(
 
                 Button(
                     onClick = onSubmit,
+                    enabled = !isDuplicateBlocked,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = accentPrimary,
-                        contentColor = Color.White
+                        contentColor = Color.White,
+                        disabledContainerColor = DarkSurfaceElevated,
+                        disabledContentColor = TextMuted
                     ),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -544,7 +648,7 @@ private fun FreeActivationFormCard(
                         .testTag("unlock_submit_button")
                 ) {
                     Text(
-                        text = "ثبت درخواست",
+                        text = if (isDuplicateBlocked) "درخواست قبلاً ثبت شده است" else "ثبت درخواست",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -555,7 +659,7 @@ private fun FreeActivationFormCard(
                         onClick = onOpenActivationScreen,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Text("ورود به صفحه اشتراک")
                     }
@@ -651,7 +755,7 @@ private fun SendMethodChooserDialog(
                     }
                 }
 
-                // Option 1: Email (Primary / Suggested)
+                // Option 1: Email
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = accentPrimary.copy(alpha = 0.14f),
@@ -690,17 +794,12 @@ private fun SendMethodChooserDialog(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "۱. ارسال از طریق ایمیل (پیشنهادی)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            Text(
+                                text = "۱. ارسال از طریق ایمیل (پیشنهادی)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
                             Text(
                                 text = "تکمیل خودکار گیرنده، موضوع و متن درخواست در برنامه ایمیل",
                                 style = MaterialTheme.typography.bodySmall,
@@ -710,7 +809,7 @@ private fun SendMethodChooserDialog(
                     }
                 }
 
-                // Option 2: Eitaa (Secondary / Alternative)
+                // Option 2: Eitaa
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = DarkSurfaceElevated,
@@ -786,7 +885,6 @@ private fun SendMethodChooserDialog(
 
 @Composable
 private fun FreeActivationEmailGuideCard(
-    supportEmail: String,
     subject: String,
     requestText: String,
     statusText: String,
@@ -794,13 +892,12 @@ private fun FreeActivationEmailGuideCard(
     emailLaunchedOnce: Boolean,
     accentPrimary: Color,
     onRetryOpenEmail: () -> Unit,
-    onCopyEmail: () -> Unit,
     onCopyRequestText: () -> Unit,
+    onConfirmSent: () -> Unit,
     onSwitchToEitaa: () -> Unit,
     onBackToForm: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Honest status banner
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = WarningOrange.copy(alpha = 0.13f),
@@ -829,7 +926,7 @@ private fun FreeActivationEmailGuideCard(
                     )
                     Text(
                         text = if (emailLaunchedOnce) {
-                            "ارسال نهایی زمانی کامل می‌شود که در برنامه ایمیل دکمه «ارسال» را بزنید."
+                            "ارسال نهایی زمانی کامل می‌شود که در برنامه ایمیل دکمه «ارسال» را بزنید و سپس گزینه «ارسال را انجام دادم» را تایید کنید."
                         } else {
                             "تا زمانی که ایمیل را ارسال نکرده‌اید، درخواست در انتظار ارسال شما می‌ماند."
                         },
@@ -871,35 +968,20 @@ private fun FreeActivationEmailGuideCard(
                         )
                     }
                     Text(
-                        text = "روی این دستگاه برنامه ایمیل فعال (مانند Gmail) نصب یا پیکربندی نشده است. می‌توانید برنامه ایمیل نصب کنید، یا آدرس ایمیل و متن زیر را کپی کرده و به $supportEmail بفرستید، یا از روش ایتا استفاده کنید.",
+                        text = "روی این دستگاه برنامه ایمیل فعال (مانند Gmail) نصب یا پیکربندی نشده است. می‌توانید متن زیر را کپی کرده و از طریق روش ایتا به پشتیبانی همراه تک۱ ارسال کنید.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextPrimary,
                         lineHeight = 20.sp
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    OutlinedButton(
+                        onClick = onCopyRequestText,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("email_missing_copy_text_button")
                     ) {
-                        OutlinedButton(
-                            onClick = onCopyEmail,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("email_missing_copy_address_button")
-                        ) {
-                            Text("کپی ایمیل", color = TextPrimary)
-                        }
-                        OutlinedButton(
-                            onClick = onCopyRequestText,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("email_missing_copy_text_button")
-                        ) {
-                            Text("کپی متن", color = TextPrimary)
-                        }
+                        Text("کپی متن درخواست", color = TextPrimary)
                     }
                     Button(
                         onClick = onSwitchToEitaa,
@@ -948,7 +1030,7 @@ private fun FreeActivationEmailGuideCard(
                         )
                     }
                     Text(
-                        text = "گیرنده، موضوع و متن کامل درخواست شما با نام و شماره تماس در ایمیل تکمیل شده است. لطفاً فقط دکمه «ارسال» را در برنامه ایمیل بزنید.",
+                        text = "گیرنده، موضوع و متن کامل درخواست شما با نام و شماره تماس در ایمیل تکمیل شده است. لطفاً دکمه «ارسال» را در برنامه ایمیل بزنید.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                         lineHeight = 20.sp
@@ -963,7 +1045,7 @@ private fun FreeActivationEmailGuideCard(
                             modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text("گیرنده: $supportEmail", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                            Text("گیرنده: پشتیبانی رسمی همراه تک۱", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
                             Text("موضوع: $subject", style = MaterialTheme.typography.labelMedium, color = accentPrimary)
                             HorizontalDivider(color = DarkDivider)
                             Text(requestText, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
@@ -982,6 +1064,25 @@ private fun FreeActivationEmailGuideCard(
                             .testTag("reopen_email_app_button")
                     ) {
                         Text("باز کردن مجدد برنامه ایمیل", fontWeight = FontWeight.Bold)
+                    }
+
+                    OutlinedButton(
+                        onClick = onConfirmSent,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .testTag("confirm_free_request_sent_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = SuccessGreen,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("ارسال را انجام دادم", color = SuccessGreen, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1046,7 +1147,7 @@ private fun EitaaStatusBannerCard(statusText: String) {
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "توجه: کپی شدن متن و باز شدن ایتا به معنی ارسال درخواست نیست. ارسال نهایی فقط با زدن دکمه ارسال توسط خود شما در ایتا انجام می‌شود.",
+                    text = "توجه: کپی شدن متن و باز شدن ایتا به معنی ارسال درخواست نیست. ارسال نهایی فقط با زدن دکمه ارسال توسط خود شما در ایتا و سپس تایید ارسال انجام می‌شود.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                     lineHeight = 19.sp
@@ -1200,7 +1301,7 @@ private fun EitaaStep2OpenSupportCard(
             EitaaStepHeader(
                 stepNumber = "۲",
                 title = "مرحله ۲: رفتن به پشتیبانی ایتا",
-                subtitle = "شناسه پشتیبانی: ${Tak1SupportContactHelper.EITAA_ID}",
+                subtitle = "کانال پشتیبانی رسمی همراه تک۱",
                 badgeColor = accentSecondary
             )
 
@@ -1210,22 +1311,12 @@ private fun EitaaStep2OpenSupportCard(
                 border = BorderStroke(1.dp, DarkDivider),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = "لینک پشتیبانی ایتا: ${Tak1SupportContactHelper.EITAA_URL}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "پس از ورود به گفت‌وگوی پشتیبانی، متن را Paste و ارسال کنید.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                }
+                Text(
+                    text = "برای ارسال پیام به پشتیبانی رسمی همراه تک۱، دکمه زیر را لمس کنید و پس از باز شدن گفت‌وگو متن را Paste و ارسال نمایید.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(12.dp)
+                )
             }
 
             if (!eitaaInstalled) {
@@ -1249,7 +1340,7 @@ private fun EitaaStep2OpenSupportCard(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "برنامه ایتا نصب نیست؛ لینک پشتیبانی در مرورگر باز می‌شود.",
+                            text = "برنامه ایتا نصب نیست؛ صفحه پشتیبانی در مرورگر باز می‌شود.",
                             style = MaterialTheme.typography.bodySmall,
                             color = WarningOrange,
                             fontWeight = FontWeight.Medium
@@ -1307,7 +1398,10 @@ private fun EitaaStep2OpenSupportCard(
 }
 
 @Composable
-private fun EitaaStep3PasteGuideCard(accentPrimary: Color) {
+private fun EitaaStep3PasteGuideCard(
+    accentPrimary: Color,
+    onConfirmSent: () -> Unit
+) {
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = DarkSurface,
@@ -1344,6 +1438,25 @@ private fun EitaaStep3PasteGuideCard(accentPrimary: Color) {
                     icon = icon,
                     accentColor = accentPrimary
                 )
+            }
+
+            OutlinedButton(
+                onClick = onConfirmSent,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .testTag("confirm_free_request_sent_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = SuccessGreen,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("ارسال را انجام دادم", color = SuccessGreen, fontWeight = FontWeight.Bold)
             }
         }
     }

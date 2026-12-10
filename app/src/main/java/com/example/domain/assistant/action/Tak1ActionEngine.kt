@@ -17,6 +17,7 @@ import com.example.domain.assistant.ToolExecutionResult
 import com.example.domain.assistant.ToolRouter
 import com.example.domain.assistant.WeeklyReviewEngine
 import com.example.notifications.NotificationHelper
+import com.example.notifications.ReminderScheduler
 import com.example.utilities.PersianTextUtils
 import org.json.JSONObject
 
@@ -32,9 +33,14 @@ class Tak1ActionEngine(
     private val memoryManager: MemoryManager,
     private val toolRouter: ToolRouter? = null,
     preferencesRepository: UserPreferencesRepository? = null,
-    private val appContext: Context? = null
+    private val appContext: Context? = null,
+    private val reminderScheduler: ReminderScheduler? = null
 ) {
-    val moduleHandlers = InternalModulesActionHandlers(repository, preferencesRepository)
+    val moduleHandlers = InternalModulesActionHandlers(
+        repository = repository,
+        preferencesRepository = preferencesRepository,
+        reminderScheduler = reminderScheduler
+    )
 
     suspend fun dispatch(
         rawAction: String,
@@ -229,6 +235,7 @@ class Tak1ActionEngine(
                 }
             }
         }
+        val hasExplicitToday = norm.contains("امروز") || norm.lowercase().contains("today")
         val daysOffset = when {
             params?.has("days_offset") == true -> params.optInt("days_offset", 0)
             params?.has("daysFromNow") == true -> params.optInt("daysFromNow", 0)
@@ -245,7 +252,9 @@ class Tak1ActionEngine(
             .replace(Regex("(?:ساعت|at)\\s*\\d{1,2}(?:[:.]\\d{1,2})?"), " ")
             .replace(Regex("\\d{1,2}:\\d{1,2}"), " ")
             .replace(Regex("(?<![\\p{L}\\p{N}])(فردا|امروز|پس‌فردا|پس فردا|صبح|عصر|شب|هر روز|روزانه)(?![\\p{L}\\p{N}])"), " ")
-            .replace(Regex("(?<![\\p{L}\\p{N}])(یادآور|یادآوری|یادم بنداز|بذار|بگذار|ثبت کن|تنظیم کن|برام|برای من|تغییر بده|ویرایش کن|لطفاً|لطفا|رو|را|کن|به)(?![\\p{L}\\p{N}])"), " ")
+            .replace(Regex("(?<![\\p{L}\\p{N}])(یادآور|یادآوری|یادم بنداز|زنگ بگذار|زنگ بذار|زنگ|آلارم|بذار|بگذار|ثبت کن|تنظیم کن|برام|برای من|تغییر بده|ویرایش کن|لطفاً|لطفا|رو|را|کن|که|به|دارم)(?![\\p{L}\\p{N}])"), " ")
+            .replace("،", " ")
+            .replace(".", " ")
             .replace(Regex("\\s+"), " ")
             .trim()
             .takeIf { it.isNotBlank() }
@@ -255,6 +264,7 @@ class Tak1ActionEngine(
             "hour" to hour,
             "minute" to (minute ?: 0),
             "days_offset" to daysOffset,
+            "has_explicit_today" to hasExplicitToday,
             "is_daily" to isDaily,
             "require_explicit_time" to requireExplicitTime
         )

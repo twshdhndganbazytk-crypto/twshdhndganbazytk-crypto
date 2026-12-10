@@ -621,6 +621,7 @@ fun PlanYarApp(
                     onOpenCategories = { navController.navigate(Routes.CATEGORIES) },
                     onOpenThemeCustomization = { navController.navigate(Routes.THEME_CUSTOMIZATION) },
                     onOpenSupport = { navController.navigate(Routes.SUPPORT) },
+                    onTestNotification = { viewModel.sendTestNotification() },
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -632,6 +633,7 @@ fun PlanYarApp(
                     activationState = activationState,
                     onRecordFreeRequestPrepared = { name, phone -> viewModel.recordFreeRequestEmailPrepared(name, phone) },
                     onUpdateFreeRequestStatus = { status -> viewModel.updateFreeRequestStatus(status) },
+                    onConfirmFreeRequestSent = { viewModel.confirmFreeRequestSent() },
                     onOpenActivationScreen = { navController.navigate(Routes.AI_ACTIVATION) }
                 )
             }
@@ -649,6 +651,7 @@ fun PlanYarApp(
                     activationState = activationState,
                     onRecordFreeRequestPrepared = { name, phone -> viewModel.recordFreeRequestEmailPrepared(name, phone) },
                     onUpdateFreeRequestStatus = { status -> viewModel.updateFreeRequestStatus(status) },
+                    onConfirmFreeRequestSent = { viewModel.confirmFreeRequestSent() },
                     onOpenActivationScreen = { navController.navigate(Routes.AI_ACTIVATION) }
                 )
             }
@@ -660,6 +663,7 @@ fun PlanYarApp(
                     activationState = activationState,
                     onRecordFreeRequestPrepared = { name, phone -> viewModel.recordFreeRequestEmailPrepared(name, phone) },
                     onUpdateFreeRequestStatus = { status -> viewModel.updateFreeRequestStatus(status) },
+                    onConfirmFreeRequestSent = { viewModel.confirmFreeRequestSent() },
                     onOpenActivationScreen = { navController.navigate(Routes.AI_ACTIVATION) }
                 )
             }

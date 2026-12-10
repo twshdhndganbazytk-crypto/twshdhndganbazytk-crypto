@@ -119,9 +119,28 @@ fun ActivityFormScreen(
     var showStartTimeDialog by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
     var showGoalDialog by remember { mutableStateOf(false) }
+    var showPastTimeWarningDialog by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     val categoryName = categories.firstOrNull { it.id == selectedCategoryId }?.name ?: "انتخاب"
     val goalName = goals.firstOrNull { it.id == selectedGoalId }?.title ?: "انتخاب"
+
+    fun submitActivity(finalEpochDay: Long) {
+        onSave(
+            existingActivity?.id,
+            title.trim(),
+            description,
+            selectedCategoryId,
+            selectedGoalId,
+            finalEpochDay,
+            startTimeMinutes,
+            durationMinutes,
+            priority,
+            reminderEnabled,
+            reminderHour,
+            reminderMinute
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -143,11 +162,23 @@ fun ActivityFormScreen(
         ) {
             FormOutlinedInput(
                 value = title,
-                onValueChange = { title = it },
+                onValueChange = {
+                    title = it
+                    validationError = null
+                },
                 label = "عنوان فعالیت",
                 placeholder = "مثلاً: تمرین مکالمه انگلیسی",
                 testTag = "activity_title_input"
             )
+
+            validationError?.let { err ->
+                Text(
+                    text = err,
+                    color = com.example.ui.theme.DangerRed,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
 
             FormSelectorCard(
                 icon = Icons.Filled.GridView,
@@ -189,7 +220,7 @@ fun ActivityFormScreen(
                 pillText = if (reminderEnabled) {
                     PersianTextUtils.formatTime(reminderHour, reminderMinute, usePersianDigits)
                 } else {
-                    PersianTextUtils.formatInt(0, usePersianDigits)
+                    "خاموش"
                 },
                 onClick = { showReminderDialog = true }
             )
@@ -231,27 +262,72 @@ fun ActivityFormScreen(
                     )
                 }
             }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = DarkSurface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                val dateTxt = JalaliCalendar.formatEpochDayLabel(dateEpochDay, usePersianDigits)
+                val timeTxt = startTimeMinutes?.let { " • شروع ${PersianTextUtils.formatTimeFromMinutes(it, usePersianDigits)}" }.orEmpty()
+                val alarmTxt = if (reminderEnabled) {
+                    " • زنگ ${PersianTextUtils.formatTime(reminderHour, reminderMinute, usePersianDigits)}"
+                } else {
+                    " • بدون زنگ یادآور"
+                }
+                Text(
+                    text = "خلاصه ثبت: ${title.trim().ifBlank { "فعالیت جدید" }} ($dateTxt$timeTxt$alarmTxt)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = accent.primary,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
             Spacer(modifier = Modifier.height(12.dp))
         }
 
         FormBottomActionBar(
             onSubmit = {
-                onSave(
-                    existingActivity?.id,
-                    title,
-                    description,
-                    selectedCategoryId,
-                    selectedGoalId,
-                    dateEpochDay,
-                    startTimeMinutes,
-                    durationMinutes,
-                    priority,
-                    reminderEnabled,
-                    reminderHour,
-                    reminderMinute
-                )
+                if (title.isBlank()) {
+                    validationError = "لطفاً عنوان فعالیت را وارد کنید."
+                    return@FormBottomActionBar
+                }
+                val isToday = dateEpochDay == JalaliCalendar.todayEpochDay()
+                val scheduledMillis = JalaliCalendar.millisAtDateAndTime(dateEpochDay, reminderHour, reminderMinute)
+                if (reminderEnabled && isToday && scheduledMillis <= System.currentTimeMillis()) {
+                    showPastTimeWarningDialog = true
+                } else {
+                    submitActivity(dateEpochDay)
+                }
             },
             onCancel = onCancel
+        )
+    }
+
+    if (showPastTimeWarningDialog) {
+        val pickedTimeText = PersianTextUtils.formatTime(reminderHour, reminderMinute, usePersianDigits)
+        AlertDialog(
+            onDismissRequest = { showPastTimeWarningDialog = false },
+            containerColor = DarkSurfaceElevated,
+            title = { Text("ساعت یادآور امروز گذشته است", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "ساعت $pickedTimeText برای امروز گذشته است. آیا می‌خواهید این فعالیت و زنگ آن برای فردا تنظیم شود؟",
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPastTimeWarningDialog = false
+                    submitActivity(dateEpochDay + 1L)
+                }) {
+                    Text("انتقال به فردا و ثبت", color = accent.primary, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPastTimeWarningDialog = false }) {
+                    Text("ویرایش ساعت", color = TextSecondary)
+                }
+            }
         )
     }
 

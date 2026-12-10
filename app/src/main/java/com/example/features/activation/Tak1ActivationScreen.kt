@@ -195,13 +195,13 @@ fun Tak1ActivationScreen(
         listOf(
             ActivationFaqItem(
                 id = "faq_offline",
-                question = "کد فعال‌سازی ۱۰ رقمی چگونه بررسی می‌شود؟",
+                question = "کد فعال‌سازی ۱۲ رقمی چگونه بررسی می‌شود؟",
                 answer = "بررسی کد کاملاً آفلاین روی دستگاه و به‌صورت خودکار انجام می‌شود. پس از هر بار بررسی، محدودیت انتظار ۶۰ ثانیه‌ای فعال می‌گردد."
             ),
             ActivationFaqItem(
                 id = "faq_free",
                 question = "چگونه اشتراک رایگان هوش مصنوعی را دریافت کنم؟",
-                answer = "ردبانک را با کد معرف ${Tak1RedBankConfig.REFERRAL_CODE} نصب و ثبت‌نام کنید و نام و شماره موبایل را در پشتیبانی ثبت نمایید تا کد ۱۰ رقمی برایتان ارسال شود."
+                answer = "ردبانک را با کد معرف ${Tak1RedBankConfig.REFERRAL_CODE} نصب و ثبت‌نام کنید و نام و شماره موبایل را در پشتیبانی ثبت نمایید تا کد ۱۲ رقمی برایتان ارسال شود."
             ),
             ActivationFaqItem(
                 id = "faq_persist",
@@ -433,14 +433,14 @@ fun Tak1ActivationScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.VpnKey,
-                                            contentDescription = "ورود کد ۱۰ رقمی",
+                                            contentDescription = "ورود کد ۱۲ رقمی",
                                             tint = accent.primary,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "وارد کردن کد فعال‌سازی ۱۰ رقمی",
+                                            text = "وارد کردن کد فعال‌سازی ۱۲ رقمی",
                                             style = MaterialTheme.typography.titleSmall,
                                             color = TextPrimary,
                                             fontWeight = FontWeight.Bold
@@ -483,7 +483,7 @@ fun Tak1ActivationScreen(
                                             value = phoneInput,
                                             onValueChange = { phoneInput = it },
                                             label = "شماره موبایل (۱۱ رقم)",
-                                            placeholder = "09339509691",
+                                            placeholder = "09123456789",
                                             singleLine = true,
                                             testTag = "activation_phone_input"
                                         )
@@ -491,8 +491,8 @@ fun Tak1ActivationScreen(
                                         FormOutlinedInput(
                                             value = codeInput,
                                             onValueChange = { codeInput = it },
-                                            label = "کد فعال‌سازی (۱۰ رقم)",
-                                            placeholder = "0390619691",
+                                            label = "کد فعال‌سازی (۱۲ رقم)",
+                                            placeholder = "801357967898",
                                             singleLine = true,
                                             testTag = "activation_code_input"
                                         )
@@ -971,7 +971,7 @@ private fun FreeReferralShowcaseCard(
                                     accentColor = accent.primary
                                 )
                                 ActivationCheckRow(
-                                    text = "۴. دریافت و وارد کردن کد ۱۰ رقمی زیر",
+                                    text = "۴. دریافت و وارد کردن کد ۱۲ رقمی زیر",
                                     accentColor = accent.primary
                                 )
                             }
@@ -1394,7 +1394,7 @@ private fun PaidPermanentActionsCard(
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp)
+                        .height(52.dp)
                         .testTag("paid_purchase_button")
                 ) {
                     if (isPurchaseInProgress) {
@@ -1412,30 +1412,6 @@ private fun PaidPermanentActionsCard(
                             fontWeight = FontWeight.Bold
                         )
                     }
-                }
-
-                OutlinedButton(
-                    onClick = onRestorePurchases,
-                    enabled = billingAvailability.isConfigured && !isPurchaseInProgress,
-                    border = BorderStroke(1.dp, Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.45f)),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("paid_restore_purchases_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = null,
-                        tint = Tak1LuxuryColors.GoldBright,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "بازیابی خرید قبلی از مایکت",
-                        color = Tak1LuxuryColors.GoldBright,
-                        fontWeight = FontWeight.Medium
-                    )
                 }
             }
 
@@ -1456,7 +1432,7 @@ private fun PaidPermanentActionsCard(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "سوابق خرید",
+                    text = "سوابق خرید و بازیابی",
                     color = Tak1LuxuryColors.SilverPrimary,
                     fontWeight = FontWeight.Medium
                 )

@@ -1,5 +1,11 @@
 package com.example.features.drawer
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,20 +31,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,9 +61,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.components.ConfirmDeleteDialog
 import com.example.components.FormOutlinedInput
@@ -60,6 +75,8 @@ import com.example.components.GradientAddFab
 import com.example.components.SubScreenTopBar
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.preferences.UserPreferences
+import com.example.notifications.NotificationHelper
+import com.example.notifications.ReminderScheduler
 import com.example.ui.theme.AccentThemePreset
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DarkBackground
@@ -68,9 +85,11 @@ import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DarkSurfaceElevated
 import com.example.ui.theme.LocalAccentTheme
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.WarningOrange
 import com.example.utilities.PersianTextUtils
 
 private val categoryColorChoices = listOf(
@@ -94,12 +113,45 @@ fun SettingsScreen(
     onOpenCategories: () -> Unit = {},
     onOpenThemeCustomization: () -> Unit = {},
     onOpenSupport: () -> Unit = {},
+    onTestNotification: () -> Unit = {},
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val isDark = LocalIsDarkTheme.current
     val activeThemeMode = ThemeMode.fromKey(preferences.themeModeKey)
     val activeAccent = AccentThemePreset.fromKey(preferences.accentThemeKey)
     val cardBorderColor = if (isDark) Color(0xFF252A40) else DarkDivider
+
+    var hasNotifPerm by remember {
+        mutableStateOf(NotificationHelper.hasNotificationPermission(context))
+    }
+    var canExactAlarm by remember {
+        mutableStateOf(ReminderScheduler(context).canScheduleExactAlarms())
+    }
+    var permissionMessage by remember { mutableStateOf<String?>(null) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPerm = granted
+        permissionMessage = if (granted) {
+            "مجوز اعلان‌ها با موفقیت فعال شد."
+        } else {
+            "مجوز اعلان‌ها رد شد؛ برای فعال‌سازی از تنظیمات برنامه اقدام کنید."
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotifPerm = NotificationHelper.hasNotificationPermission(context)
+                canExactAlarm = ReminderScheduler(context).canScheduleExactAlarms()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Box(
         modifier = Modifier
@@ -257,6 +309,155 @@ fun SettingsScreen(
                                     color = TextSecondary,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    val cardBg = if (isDark) Color(0xFF121728) else DarkSurface
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = cardBg,
+                        border = BorderStroke(1.dp, cardBorderColor),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_permissions_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Brush.linearGradient(listOf(Tak1GoldAccent, SuccessGreen))),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = Color.White)
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "وضعیت مجوزهای اعلان و آلارم دقیق",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "برای به صدا درآمدن زنگ یادآورها سر ثانیه دقیق، مجوزهای زیر لازم است.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPerm) {
+                                            notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            runCatching { context.startActivity(intent) }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = DarkSurfaceElevated,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_notif_permission_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.NotificationsActive,
+                                            contentDescription = null,
+                                            tint = if (hasNotifPerm) SuccessGreen else WarningOrange,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column {
+                                            Text("اعلان‌ها", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                                            Text(
+                                                text = if (hasNotifPerm) "فعال ✓" else "نیاز به فعال‌سازی",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (hasNotifPerm) SuccessGreen else WarningOrange
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Surface(
+                                    onClick = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                                data = Uri.parse("package:${context.packageName}")
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            runCatching { context.startActivity(intent) }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = DarkSurfaceElevated,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_exact_alarm_permission_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Alarm,
+                                            contentDescription = null,
+                                            tint = if (canExactAlarm) SuccessGreen else WarningOrange,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column {
+                                            Text("زنگ دقیق", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                                            Text(
+                                                text = if (canExactAlarm) "مجاز ✓" else "تنظیم در سیستم",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (canExactAlarm) SuccessGreen else WarningOrange
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            permissionMessage?.let { msg ->
+                                Text(msg, style = MaterialTheme.typography.bodySmall, color = activeAccent.primary)
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    onTestNotification()
+                                    permissionMessage = "اعلان آزمایشی ارسال شد."
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, activeAccent.primary.copy(alpha = 0.6f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = activeAccent.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_test_notification_button")
+                            ) {
+                                Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("ارسال اعلان آزمایشی")
                             }
                         }
                     }

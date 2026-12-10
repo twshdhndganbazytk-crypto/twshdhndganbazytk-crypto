@@ -1,12 +1,14 @@
 package com.example.domain.assistant.action
 
 import com.example.data.local.entity.NoteEntity
+import com.example.data.local.entity.ReminderEntity
 import com.example.data.local.entity.RoutineEntity
 import com.example.data.local.entity.RoutineStepEntity
 import com.example.data.preferences.AssistantPersonality
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.PlannerRepository
 import com.example.domain.assistant.ToolExecutionResult
+import com.example.notifications.ReminderScheduler
 import com.example.utilities.JalaliCalendar
 import com.example.utilities.PersianTextUtils
 import kotlinx.coroutines.flow.first
@@ -15,7 +17,8 @@ import kotlin.math.roundToInt
 
 class InternalModulesActionHandlers(
     private val repository: PlannerRepository,
-    private val preferencesRepository: UserPreferencesRepository? = null
+    private val preferencesRepository: UserPreferencesRepository? = null,
+    private val reminderScheduler: ReminderScheduler? = null
 ) {
 
     // -------- Habits (List) --------
@@ -92,15 +95,27 @@ class InternalModulesActionHandlers(
                 ?.takeIf { it.length >= 2 }
             ?: if (norm.contains("صبح")) "روتین صبحگاهی" else if (norm.contains("شب")) "روتین شبانه" else "روتین جدید"
 
+        val timeMatch = Regex("(?:ساعت|at)\\s*(\\d{1,2})(?:[:.](\\d{1,2}))?(?:\\s*(صبح|عصر|شب|pm))?").find(norm)
+        val parsedHour = timeMatch?.groupValues?.get(1)?.toIntOrNull()?.let { h ->
+            val period = timeMatch.groupValues[3]
+            if ((period == "عصر" || period == "شب" || period == "pm") && h in 1..11) h + 12 else h
+        }?.coerceIn(0, 23)
+        val parsedMinute = timeMatch?.groupValues?.get(2)?.toIntOrNull()?.coerceIn(0, 59)
+
         val hour = params?.takeIf { it.has("hour") }?.optInt("hour", 7)?.coerceIn(0, 23)
+            ?: parsedHour
             ?: if (norm.contains("شب")) 22 else 7
-        val minute = params?.takeIf { it.has("minute") }?.optInt("minute", 0)?.coerceIn(0, 59) ?: 0
+        val minute = params?.takeIf { it.has("minute") }?.optInt("minute", 0)?.coerceIn(0, 59)
+            ?: parsedMinute
+            ?: 0
+        val reminderEnabled = params?.optBoolean("reminder", true) ?: true
 
         val routineId = repository.saveRoutine(
             RoutineEntity(
                 title = rawTitle,
                 executionHour = hour,
                 executionMinute = minute,
+                reminderEnabled = reminderEnabled,
                 isActive = true
             )
         )
@@ -131,6 +146,36 @@ class InternalModulesActionHandlers(
         }
         val savedSteps = repository.getRoutineStepsOnce(verified.id)
         val timeStr = PersianTextUtils.formatTime(verified.executionHour, verified.executionMinute, true)
+
+        if (verified.reminderEnabled) {
+            repository.replaceReminderForTarget(
+                ReminderEntity(
+                    targetType = "ROUTINE",
+                    targetId = verified.id,
+                    title = "یادآور روتین: ${verified.title}",
+                    message = "زمان شروع روتین «${verified.title}» فرا رسید.",
+                    hour = verified.executionHour,
+                    minute = verified.executionMinute,
+                    epochDay = JalaliCalendar.todayEpochDay(),
+                    isRepeatingDaily = true,
+                    isEnabled = true
+                )
+            )
+            reminderScheduler?.scheduleDailyReminder(
+                uniqueTag = "routine_${verified.id}",
+                notificationId = (40_000 + verified.id).toInt(),
+                title = "یادآور روتین: ${verified.title}",
+                message = "زمان شروع روتین «${verified.title}» فرا رسید.",
+                hour = verified.executionHour,
+                minute = verified.executionMinute
+            )
+        }
+        reminderScheduler?.sendRegistrationNotification(
+            itemType = "روتین",
+            title = verified.title,
+            details = "اجرای روزانه ساعت $timeStr"
+        )
+
         val stepsNote = if (savedSteps.isNotEmpty()) {
             "\nمراحل ثبت‌شده (${PersianTextUtils.formatInt(savedSteps.size)} گام): ${savedSteps.joinToString("، ") { it.title }}"
         } else ""
@@ -224,6 +269,8 @@ class InternalModulesActionHandlers(
         val routineId = json?.optLong("routineId", 0L) ?: 0L
         val routine = repository.getRoutineById(routineId)
             ?: return ToolExecutionResult(false, null, "روتین مورد نظر پیدا نشد.")
+        reminderScheduler?.cancelReminder("routine_${routine.id}")
+        repository.removeReminderForTarget("ROUTINE", routine.id)
         repository.deleteRoutine(routineId)
         if (repository.getRoutineById(routineId) != null) {
             return ToolExecutionResult(false, null, "حذف روتین در پایگاه‌داده تأیید نشد.")

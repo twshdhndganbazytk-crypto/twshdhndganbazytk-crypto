@@ -2,6 +2,7 @@ package com.example.domain.support
 
 import com.example.BuildConfig
 import com.example.domain.assistant.SecretRedactor
+import com.example.domain.validation.Tak1UserDataValidator
 import com.example.utilities.PersianTextUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -287,37 +288,11 @@ object SupportInputValidator {
         PersianTextUtils.toEnglishDigits(input)
 
     fun validatePhone(rawPhone: String): PhoneValidation {
-        val english = normalizeDigits(rawPhone).trim()
-        if (english.isEmpty()) {
-            return PhoneValidation(
-                isValid = false,
-                errorMessage = "لطفاً شماره تماس خود را وارد کنید."
-            )
-        }
-        val stripped = english
-            .replace(" ", "")
-            .replace("-", "")
-            .replace("(", "")
-            .replace(")", "")
-            .let { if (it.startsWith("0098")) "+98${it.removePrefix("0098")}" else it }
-
-        val validPattern = Regex("^(09\\d{9}|\\+989\\d{9}|989\\d{9}|0[1-8]\\d{9}|\\+[1-9]\\d{8,14})$")
-        if (!validPattern.matches(stripped)) {
-            return PhoneValidation(
-                isValid = false,
-                errorMessage = "شماره تماس معتبر نیست (نمونه معتبر: ۰۹۱۲۳۴۵۶۷۸۹)."
-            )
-        }
-        val digitsOnly = stripped.removePrefix("+")
-        if (digitsOnly.toSet().size <= 1) {
-            return PhoneValidation(
-                isValid = false,
-                errorMessage = "شماره تماس واردشده معتبر به نظر نمی‌رسد."
-            )
-        }
+        val res = Tak1UserDataValidator.validateIranMobile(rawPhone)
         return PhoneValidation(
-            isValid = true,
-            normalizedPhone = stripped
+            isValid = res.isValid,
+            normalizedPhone = res.normalizedValue,
+            errorMessage = res.errorMessage
         )
     }
 
@@ -326,14 +301,7 @@ object SupportInputValidator {
         contactPhone: String,
         shortProblem: String
     ): FormValidation {
-        val cleanName = fullName.trim()
-        val nameError = when {
-            cleanName.isEmpty() -> "نام و نام خانوادگی الزامی است."
-            cleanName.length < 2 -> "نام و نام خانوادگی باید حداقل ۲ کاراکتر باشد."
-            cleanName.length > MAX_NAME_LENGTH -> "حداکثر طول نام و نام خانوادگی $MAX_NAME_LENGTH کاراکتر است."
-            else -> null
-        }
-
+        val nameResult = Tak1UserDataValidator.validatePersianName(fullName)
         val phoneResult = validatePhone(contactPhone)
         val cleanProblem = shortProblem.trim()
         val problemError = when {
@@ -345,11 +313,11 @@ object SupportInputValidator {
         }
 
         return FormValidation(
-            isValid = nameError == null && phoneResult.isValid && problemError == null,
-            normalizedName = cleanName,
+            isValid = nameResult.isValid && phoneResult.isValid && problemError == null,
+            normalizedName = nameResult.normalizedValue,
             normalizedPhone = phoneResult.normalizedPhone,
             normalizedProblem = cleanProblem,
-            nameError = nameError,
+            nameError = nameResult.errorMessage,
             phoneError = phoneResult.errorMessage,
             problemError = problemError
         )

@@ -358,11 +358,30 @@ fun GoalFormScreen(
                     }
                 }
             }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = DarkSurface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                val startTxt = JalaliCalendar.formatEpochDayLabel(startEpochDay, usePersianDigits)
+                val alarmTxt = if (reminderEnabled) {
+                    "یادآور روزانه ساعت ${PersianTextUtils.formatTime(reminderHour, reminderMinute, usePersianDigits)}"
+                } else {
+                    "بدون یادآور"
+                }
+                Text(
+                    text = "خلاصه هدف: ${title.trim().ifBlank { "هدف جدید" }} • شروع $startTxt • $alarmTxt",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = accent.primary,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
             Spacer(modifier = Modifier.height(12.dp))
         }
 
         FormBottomActionBar(
             onSubmit = {
+                if (title.isBlank()) return@FormBottomActionBar
                 val parsedTarget = PersianTextUtils.toEnglishDigits(targetAmountText)
                     .replace(",", "")
                     .trim()
@@ -380,7 +399,7 @@ fun GoalFormScreen(
                 }
                 onSave(
                     existingGoal?.id,
-                    title,
+                    title.trim(),
                     description,
                     selectedCategoryId,
                     startEpochDay,

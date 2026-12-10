@@ -19,9 +19,14 @@ object NotificationHelper {
     private const val CHANNEL_NAME = "یادآورهای همراه تک1"
     private const val CHANNEL_DESC = "اعلان‌های یادآور هدف‌ها، عادت‌ها، فعالیت‌ها و روتین‌ها"
 
+    const val REGISTRATION_CHANNEL_ID = "tak1_registration_channel"
+    private const val REGISTRATION_CHANNEL_NAME = "ثبت فعالیت‌ها و یادآورها"
+    private const val REGISTRATION_CHANNEL_DESC = "اعلان تأیید ثبت اهداف، فعالیت‌ها، برنامه‌ها و یادآورها"
+
     fun createNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val reminderChannel = NotificationChannel(
                 CHANNEL_ID,
                 CHANNEL_NAME,
                 NotificationManager.IMPORTANCE_HIGH
@@ -29,8 +34,17 @@ object NotificationHelper {
                 description = CHANNEL_DESC
                 enableVibration(true)
             }
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.createNotificationChannel(channel)
+            manager.createNotificationChannel(reminderChannel)
+
+            val regChannel = NotificationChannel(
+                REGISTRATION_CHANNEL_ID,
+                REGISTRATION_CHANNEL_NAME,
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = REGISTRATION_CHANNEL_DESC
+                enableVibration(true)
+            }
+            manager.createNotificationChannel(regChannel)
         }
     }
 
@@ -70,6 +84,43 @@ object NotificationHelper {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(notificationId, notification)
+    }
+
+    fun showRegistrationNotification(
+        context: Context,
+        itemType: String,
+        title: String,
+        details: String = ""
+    ) {
+        createNotificationChannel(context)
+        if (!hasNotificationPermission(context)) return
+
+        val notificationId = (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notifTitle = "✓ $itemType با موفقیت ثبت شد"
+        val notifBody = if (details.isNotBlank()) "$title\n$details" else title
+
+        val notification = NotificationCompat.Builder(context, REGISTRATION_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(notifTitle)
+            .setContentText(notifBody)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(notifBody))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .build()

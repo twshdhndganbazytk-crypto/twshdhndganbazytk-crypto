@@ -109,8 +109,17 @@ class ToolRouter(
         val daysOffset = arguments["days_offset"]?.toString()?.toIntOrNull()
             ?: arguments["daysFromNow"]?.toString()?.toIntOrNull()
             ?: 0
-        val targetDay = today + daysOffset
+        val hasExplicitToday = arguments["has_explicit_today"]?.toString()?.toBooleanStrictOrNull() ?: false
         val isDaily = arguments["is_daily"]?.toString()?.toBooleanStrictOrNull() == true
+
+        var targetDay = today + daysOffset
+        if (!isDaily && daysOffset == 0 && !hasExplicitToday) {
+            val cal = java.util.Calendar.getInstance()
+            val currentLocalMinutes = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+            if ((hour * 60 + minute) <= currentLocalMinutes) {
+                targetDay = today + 1L
+            }
+        }
 
         val reminderId = repository.replaceReminderForTarget(
             ReminderEntity(
@@ -150,6 +159,11 @@ class ToolRouter(
 
         val dateLabel = JalaliCalendar.formatEpochDayLabel(targetDay, true)
         val timeLabel = PersianTextUtils.formatTime(hour, minute, true)
+        reminderScheduler?.sendRegistrationNotification(
+            itemType = "یادآور",
+            title = title,
+            details = "برای $dateLabel ساعت $timeLabel"
+        )
         return ToolExecutionResult(
             executed = true,
             actionTag = "CREATE_REMINDER",
@@ -184,10 +198,11 @@ class ToolRouter(
         val newDay = if (daysOffset != null) today + daysOffset else existing.epochDay
         val newTitle = arguments["new_title"]?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: existing.title
 
-        val tag = if (existing.targetType == "CUSTOM") {
+        val normalizedType = existing.targetType.uppercase()
+        val tag = if (normalizedType == "CUSTOM") {
             "reminder_${existing.id}"
         } else {
-            "${existing.targetType}_${existing.targetId}"
+            "${existing.targetType.lowercase()}_${existing.targetId}"
         }
         reminderScheduler?.cancelReminder(tag)
 
@@ -200,8 +215,26 @@ class ToolRouter(
                 isEnabled = true
             )
         )
-        val newTag = if (existing.targetType == "CUSTOM") "reminder_$savedId" else tag
-        val notifId = 50000 + savedId.toInt()
+        if (normalizedType == "ACTIVITY") {
+            repository.getActivityById(existing.targetId)?.let { act ->
+                repository.updateActivity(
+                    act.copy(
+                        reminderEnabled = true,
+                        reminderHour = newHour,
+                        reminderMinute = newMinute,
+                        dateEpochDay = newDay
+                    )
+                )
+            }
+        }
+        val newTag = if (normalizedType == "CUSTOM") "reminder_$savedId" else tag
+        val notifId = when (normalizedType) {
+            "GOAL" -> 10_000 + existing.targetId.toInt()
+            "HABIT" -> 20_000 + existing.targetId.toInt()
+            "ACTIVITY" -> 30_000 + existing.targetId.toInt()
+            "ROUTINE" -> 40_000 + existing.targetId.toInt()
+            else -> 50_000 + savedId.toInt()
+        }
         if (existing.isRepeatingDaily) {
             reminderScheduler?.scheduleDailyReminder(
                 uniqueTag = newTag,
@@ -262,12 +295,18 @@ class ToolRouter(
             )
         }
 
-        val tag = if (target.targetType == "CUSTOM") {
+        val normalizedType = target.targetType.uppercase()
+        val tag = if (normalizedType == "CUSTOM") {
             "reminder_${target.id}"
         } else {
-            "${target.targetType}_${target.targetId}"
+            "${target.targetType.lowercase()}_${target.targetId}"
         }
         reminderScheduler?.cancelReminder(tag)
+        if (normalizedType == "ACTIVITY") {
+            repository.getActivityById(target.targetId)?.let { act ->
+                repository.updateActivity(act.copy(reminderEnabled = false))
+            }
+        }
         repository.deleteReminderById(target.id)
         return ToolExecutionResult(
             executed = true,
@@ -319,6 +358,11 @@ class ToolRouter(
             )
         )
         val verified = repository.getGoalById(goalId)
+        reminderScheduler?.sendRegistrationNotification(
+            itemType = "هدف",
+            title = rawTitle,
+            details = "هدف جدید با موفقیت ذخیره شد."
+        )
         return ToolExecutionResult(
             executed = true,
             actionTag = "CREATE_GOAL",
@@ -366,7 +410,15 @@ class ToolRouter(
         val daysOffset = arguments["days_offset"]?.toString()?.toIntOrNull()
             ?: arguments["daysFromNow"]?.toString()?.toIntOrNull()
             ?: 0
-        val targetDay = today + daysOffset
+        val hasExplicitToday = arguments["has_explicit_today"]?.toString()?.toBooleanStrictOrNull() ?: false
+        var targetDay = today + daysOffset
+        if (daysOffset == 0 && !hasExplicitToday && hour != null) {
+            val cal = java.util.Calendar.getInstance()
+            val currentLocalMinutes = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+            if ((hour * 60 + (minute ?: 0)) <= currentLocalMinutes) {
+                targetDay = today + 1L
+            }
+        }
         val withReminder = arguments["reminder"]?.toString()?.toBooleanStrictOrNull() == true && hour != null
 
         val activityId = repository.saveActivity(
@@ -404,6 +456,11 @@ class ToolRouter(
                 )
             )
         }
+        reminderScheduler?.sendRegistrationNotification(
+            itemType = "فعالیت",
+            title = title,
+            details = "برای ${JalaliCalendar.formatEpochDayLabel(targetDay, true)}"
+        )
         return ToolExecutionResult(
             executed = true,
             actionTag = "CREATE_TASK",
@@ -422,6 +479,8 @@ class ToolRouter(
         } ?: return ToolExecutionResult(false, null, "وظیفه ناتمامی با این عنوان یافت نشد.")
 
         repository.toggleActivityComplete(target)
+        reminderScheduler?.cancelReminder("activity_${target.id}")
+        repository.removeReminderForTarget("ACTIVITY", target.id)
         return ToolExecutionResult(
             executed = true,
             actionTag = "TASK_COMPLETED",
@@ -457,6 +516,11 @@ class ToolRouter(
                 startEpochDay = today,
                 status = "ACTIVE"
             )
+        )
+        reminderScheduler?.sendRegistrationNotification(
+            itemType = "عادت",
+            title = title,
+            details = "عادت روزانه با موفقیت ثبت شد."
         )
         return ToolExecutionResult(
             executed = true,

@@ -83,6 +83,7 @@ class Tak1ActivationRepository(
     }
 
     private val attemptMutex = Mutex()
+    private val freeRequestMutex = Mutex()
     private val cooldownTicker = MutableStateFlow(0L)
 
     val activationStateFlow: Flow<Tak1ActivationState> = combine(
@@ -159,7 +160,11 @@ class Tak1ActivationRepository(
         }
     }
 
-    suspend fun recordFreeRequestPrepared(fullName: String, phone: String) {
+    suspend fun recordFreeRequestPrepared(fullName: String, phone: String): Boolean = freeRequestMutex.withLock {
+        val current = currentActivationSnapshot()
+        if (current.isActivated || current.freeRequestStatus in LOCKED_FREE_REQUEST_STATUSES) {
+            return@withLock false
+        }
         val now = nowWallMsProvider()
         dataStore.edit { mutable ->
             mutable[Keys.FREE_REQ_NAME] = fullName.trim()
@@ -168,13 +173,31 @@ class Tak1ActivationRepository(
             mutable[Keys.FREE_REQ_UPDATED_AT] = now
         }
         refreshCooldown()
+        true
     }
 
-    suspend fun updateFreeRequestStatus(status: Tak1FreeRequestStatus) {
+    suspend fun confirmFreeRequestSent(): Boolean = freeRequestMutex.withLock {
+        val current = currentActivationSnapshot()
+        if (current.isActivated || current.freeRequestPhone.isBlank()) {
+            return@withLock false
+        }
+        if (current.freeRequestStatus in LOCKED_FREE_REQUEST_STATUSES) {
+            return@withLock false
+        }
+        val now = nowWallMsProvider()
+        dataStore.edit { mutable ->
+            mutable[Keys.FREE_REQ_STATUS] = Tak1FreeRequestStatus.WAITING_OWNER_REVIEW.code
+            mutable[Keys.FREE_REQ_UPDATED_AT] = now
+        }
+        refreshCooldown()
+        true
+    }
+
+    suspend fun updateFreeRequestStatus(status: Tak1FreeRequestStatus) = freeRequestMutex.withLock {
         val current = currentActivationSnapshot()
         // Never allow manually forcing ACTIVATED status without a verified activation code
         if (status == Tak1FreeRequestStatus.ACTIVATED && !current.isActivated) {
-            return
+            return@withLock
         }
         val now = nowWallMsProvider()
         dataStore.edit { mutable ->
@@ -318,5 +341,11 @@ class Tak1ActivationRepository(
         const val COOLDOWN_SECONDS = 60
         const val COOLDOWN_MILLIS = 60_000L
         const val PAID_PERMANENT_CODE_MARKER = "PAID_PERMANENT_VERIFIED"
+        val LOCKED_FREE_REQUEST_STATUSES = setOf(
+            Tak1FreeRequestStatus.WAITING_OWNER_REVIEW,
+            Tak1FreeRequestStatus.APPROVED,
+            Tak1FreeRequestStatus.CODE_RECEIVED,
+            Tak1FreeRequestStatus.ACTIVATED
+        )
     }
 }

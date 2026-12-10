@@ -12,6 +12,9 @@ import android.media.RingtoneManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
@@ -20,6 +23,7 @@ class AlarmSoundService : Service() {
 
     private var mediaPlayer: MediaPlayer? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var vibrator: Vibrator? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -37,17 +41,14 @@ class AlarmSoundService : Service() {
 
         if (action == ACTION_SNOOZE_ALARM) {
             stopAlarm()
-            val uniqueTag = intent.getStringExtra(EXTRA_UNIQUE_TAG) ?: "snooze_${notificationId}"
-            val hour = intent.getIntExtra(EXTRA_HOUR, 9)
-            val minute = intent.getIntExtra(EXTRA_MINUTE, 0)
-            ReminderScheduler(applicationContext).scheduleDailyReminder(
+            val uniqueTag = intent?.getStringExtra(EXTRA_UNIQUE_TAG) ?: "snooze_${notificationId}"
+            val cleanMessage = message.removeSuffix(" (تعویق‌یافته)")
+            ReminderScheduler(applicationContext).scheduleSnoozeReminder(
                 uniqueTag = uniqueTag,
                 notificationId = notificationId,
                 title = title,
-                message = "$message (تعویق‌یافته)",
-                hour = hour,
-                minute = (minute + 5) % 60,
-                forceNextDay = false
+                message = "$cleanMessage (تعویق‌یافته)",
+                delayMillis = 5 * 60 * 1000L
             )
             stopSelf()
             return START_NOT_STICKY
@@ -139,6 +140,8 @@ class AlarmSoundService : Service() {
 
         startForeground(notificationId, notification)
 
+        startAlarmVibration()
+
         try {
             val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -162,7 +165,33 @@ class AlarmSoundService : Service() {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun startAlarmVibration() {
+        runCatching {
+            vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            val pattern = longArrayOf(0L, 600L, 400L)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val effect = VibrationEffect.createWaveform(pattern, 0)
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                vibrator?.vibrate(effect, attrs)
+            } else {
+                vibrator?.vibrate(pattern, 0)
+            }
+        }
+    }
+
     private fun stopAlarm() {
+        runCatching {
+            vibrator?.cancel()
+            vibrator = null
+        }
         runCatching {
             mediaPlayer?.stop()
             mediaPlayer?.release()
@@ -171,6 +200,9 @@ class AlarmSoundService : Service() {
         runCatching {
             wakeLock?.release()
             wakeLock = null
+        }
+        runCatching {
+            stopForeground(STOP_FOREGROUND_REMOVE)
         }
     }
 

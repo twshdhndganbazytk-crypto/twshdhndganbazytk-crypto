@@ -18,7 +18,9 @@ import com.example.domain.assistant.ToolRouter
 import com.example.domain.assistant.WeeklyReviewEngine
 import com.example.notifications.NotificationHelper
 import com.example.notifications.ReminderScheduler
+import com.example.notifications.Tak1AlarmCoordinator
 import com.example.utilities.PersianTextUtils
+import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 
 class Tak1ActionEngine(
@@ -32,14 +34,25 @@ class Tak1ActionEngine(
     private val recommendationEngine: RecommendationEngine,
     private val memoryManager: MemoryManager,
     private val toolRouter: ToolRouter? = null,
-    preferencesRepository: UserPreferencesRepository? = null,
+    private val preferencesRepository: UserPreferencesRepository? = null,
     private val appContext: Context? = null,
-    private val reminderScheduler: ReminderScheduler? = null
+    private val reminderScheduler: ReminderScheduler? = null,
+    alarmCoordinator: Tak1AlarmCoordinator? = null
 ) {
+    private val resolvedAlarmCoordinator: Tak1AlarmCoordinator? = alarmCoordinator ?: appContext?.let {
+        Tak1AlarmCoordinator(
+            context = it,
+            repository = repository,
+            scheduler = reminderScheduler ?: ReminderScheduler(it),
+            prefsRepository = preferencesRepository
+        )
+    }
+
     val moduleHandlers = InternalModulesActionHandlers(
         repository = repository,
         preferencesRepository = preferencesRepository,
-        reminderScheduler = reminderScheduler
+        reminderScheduler = reminderScheduler,
+        alarmCoordinator = resolvedAlarmCoordinator
     )
 
     suspend fun dispatch(
@@ -155,11 +168,18 @@ class Tak1ActionEngine(
 
             // Reminders (Permission-aware)
             "CREATE_REMINDER" -> {
-                val result = toolRouter?.executeAction(
-                    "CREATE_REMINDER",
-                    extractReminderArguments(params, userMessage, requireExplicitTime = true)
-                )?.copy(actionModule = AssistantModule.REMINDERS.key)
-                if (result != null && result.executed && appContext != null && !NotificationHelper.hasNotificationPermission(appContext)) {
+                val args = extractReminderArguments(
+                    params = params,
+                    raw = userMessage,
+                    requireExplicitTime = true,
+                    lastReferencedGoalId = lastReferencedGoalId
+                )
+                val result = toolRouter?.executeAction("CREATE_REMINDER", args)
+                    ?.copy(actionModule = AssistantModule.REMINDERS.key)
+                if (result != null && result.executed && appContext != null &&
+                    !NotificationHelper.hasNotificationPermission(appContext) &&
+                    !result.summaryText.contains("مجوز اعلان")
+                ) {
                     result.copy(
                         summaryText = result.summaryText + "\n\nتوجه: مجوز اعلان‌ها (Notifications) در سیستم غیرفعال است؛ برای دریافت هشدار، مجوز اعلان را فعال کنید."
                     )
@@ -167,7 +187,12 @@ class Tak1ActionEngine(
             }
             "UPDATE_REMINDER" -> toolRouter?.executeAction(
                 "UPDATE_REMINDER",
-                extractReminderArguments(params, userMessage, requireExplicitTime = false)
+                extractReminderArguments(
+                    params = params,
+                    raw = userMessage,
+                    requireExplicitTime = false,
+                    lastReferencedGoalId = lastReferencedGoalId
+                )
             )?.copy(actionModule = AssistantModule.REMINDERS.key)
             "DELETE_REMINDER" -> toolRouter?.executeAction(
                 "DELETE_REMINDER",
@@ -204,37 +229,56 @@ class Tak1ActionEngine(
         }
     }
 
-    private fun extractReminderArguments(
+    private suspend fun extractReminderArguments(
         params: JSONObject?,
         raw: String,
-        requireExplicitTime: Boolean
+        requireExplicitTime: Boolean,
+        lastReferencedGoalId: Long? = null
     ): Map<String, Any?> {
         val norm = PersianNumberAndDateParser.normalizeForParsing(raw)
+        val parsedMsgTime = PersianNumberAndDateParser.parseTimeExpression(norm)
+        val timeParam = params?.optString("time", "")?.trim().orEmpty()
+        val parsedParamTime = if (timeParam.isNotBlank()) PersianNumberAndDateParser.parseTimeExpression(timeParam) else null
+
         var hour = params?.takeIf { it.has("hour") && !it.isNull("hour") }?.optInt("hour", -1)?.takeIf { it in 0..23 }
         var minute = params?.takeIf { it.has("minute") && !it.isNull("minute") }?.optInt("minute", 0)?.takeIf { it in 0..59 }
-        val timeParam = params?.optString("time", "")?.trim().orEmpty()
-        if (hour == null && timeParam.isNotBlank()) {
-            val m = Regex("(\\d{1,2})(?::(\\d{1,2}))?").find(PersianNumberAndDateParser.normalizeForParsing(timeParam))
-            if (m != null) {
-                hour = m.groupValues[1].toIntOrNull()?.coerceIn(0, 23)
-                minute = m.groupValues.getOrNull(2)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+        var second = params?.takeIf { it.has("second") && !it.isNull("second") }?.optInt("second", 0)?.takeIf { it in 0..59 } ?: 0
+
+        if (parsedMsgTime?.isInvalidOver24 == true || parsedParamTime?.isInvalidOver24 == true) {
+            val invalidRes = parsedParamTime?.takeIf { it.isInvalidOver24 } ?: parsedMsgTime!!
+            val baseOffset = when {
+                params?.has("days_offset") == true -> params.optInt("days_offset", 0)
+                params?.has("daysFromNow") == true -> params.optInt("daysFromNow", 0)
+                norm.contains("پس فردا") || norm.contains("پس‌فردا") -> 2
+                norm.contains("فردا") || norm.lowercase().contains("tomorrow") -> 1
+                else -> 0
             }
+            val titleHint = PersianNumberAndDateParser.stripTimeExpressions(norm)
+                .replace(Regex("(?<![\\p{L}\\p{N}])(فردا|امروز|پس‌فردا|پس فردا|یادآور|یادآوری|یادم بنداز|زنگ بگذار|زنگ بذار|زنگ|آلارم|بذار|بگذار|ثبت کن|تنظیم کن|برام|برای من|کن)(?![\\p{L}\\p{N}])"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .takeIf { it.length >= 2 }
+            return mapOf(
+                "is_invalid_24h" to true,
+                "suggested_hour" to invalidRes.suggestedNextDayHour,
+                "suggested_minute" to invalidRes.suggestedNextDayMinute,
+                "suggested_second" to invalidRes.suggestedNextDaySecond,
+                "days_offset" to baseOffset,
+                "title" to titleHint
+            )
         }
-        if (hour == null) {
-            val timeMatch = Regex("(?:ساعت|at)\\s*(\\d{1,2})(?:[:.](\\d{1,2}))?").find(norm)
-                ?: Regex("(\\d{1,2}):(\\d{1,2})").find(norm)
-            if (timeMatch != null) {
-                var parsedH = timeMatch.groupValues[1].toIntOrNull()
-                val parsedM = timeMatch.groupValues.getOrNull(2)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
-                if (parsedH != null) {
-                    if ((norm.contains("عصر") || norm.contains("شب") || norm.lowercase().contains("pm")) && parsedH in 1..11) {
-                        parsedH += 12
-                    }
-                    hour = parsedH.coerceIn(0, 23)
-                    minute = parsedM
-                }
-            }
+
+        if (hour == null && parsedParamTime?.hour != null) {
+            hour = parsedParamTime.hour
+            minute = parsedParamTime.minute ?: 0
+            second = parsedParamTime.second
         }
+        if (hour == null && parsedMsgTime?.hour != null) {
+            hour = parsedMsgTime.hour
+            minute = parsedMsgTime.minute ?: 0
+            second = parsedMsgTime.second
+        }
+
         val hasExplicitToday = norm.contains("امروز") || norm.lowercase().contains("today")
         val daysOffset = when {
             params?.has("days_offset") == true -> params.optInt("days_offset", 0)
@@ -246,27 +290,57 @@ class Tak1ActionEngine(
         val isDaily = params?.optBoolean("is_daily", false) == true ||
             norm.contains("هر روز") || norm.contains("روزانه") || norm.lowercase().contains("daily")
 
+        // Check goal linkage (e.g., "برای هدف ورزش امروز ساعت ۱۳:۳۰ زنگ بگذار" or "برای هدفم فردا ساعت ۹ شب زنگ بگذار")
+        var linkedTargetType: String? = null
+        var linkedTargetId: Long? = null
+        var linkedGoalTitle: String? = null
+        if (norm.contains("هدف")) {
+            val activeGoals = repository.getGoalsOnce().filter { it.status != "ARCHIVED" }
+            val matchedGoal = when {
+                (norm.contains("هدفم") || norm.contains("این هدف")) && lastReferencedGoalId != null ->
+                    activeGoals.firstOrNull { it.id == lastReferencedGoalId }
+                else -> activeGoals.firstOrNull { g ->
+                    val gNorm = PersianNumberAndDateParser.normalizeForParsing(g.title)
+                    gNorm.length >= 2 && norm.contains(gNorm, ignoreCase = true)
+                }
+            } ?: if (norm.contains("هدفم")) activeGoals.lastOrNull() else null
+
+            if (matchedGoal != null) {
+                linkedTargetType = Tak1AlarmCoordinator.TARGET_GOAL
+                linkedTargetId = matchedGoal.id
+                linkedGoalTitle = matchedGoal.title
+            }
+        }
+
         val titleFromParam = params?.optString("title", "")?.trim()?.takeIf { it.isNotBlank() }
-        val cleanedTitle = titleFromParam ?: norm
+        val stripped = PersianNumberAndDateParser.stripTimeExpressions(norm)
             .replace(Regex("(?<![\\p{L}\\p{N}])برای\\s+(?=فردا|امروز|پس‌فردا|پس فردا|ساعت|at\\b|tomorrow|today)"), " ")
-            .replace(Regex("(?:ساعت|at)\\s*\\d{1,2}(?:[:.]\\d{1,2})?"), " ")
-            .replace(Regex("\\d{1,2}:\\d{1,2}"), " ")
-            .replace(Regex("(?<![\\p{L}\\p{N}])(فردا|امروز|پس‌فردا|پس فردا|صبح|عصر|شب|هر روز|روزانه)(?![\\p{L}\\p{N}])"), " ")
+            .replace(Regex("(?<![\\p{L}\\p{N}])(فردا|امروز|پس‌فردا|پس فردا|صبح|بامداد|ظهر|بعدازظهر|بعد از ظهر|عصر|شب|هر روز|هرروز|روزانه)(?![\\p{L}\\p{N}])"), " ")
             .replace(Regex("(?<![\\p{L}\\p{N}])(یادآور|یادآوری|یادم بنداز|زنگ بگذار|زنگ بذار|زنگ|آلارم|بذار|بگذار|ثبت کن|تنظیم کن|برام|برای من|تغییر بده|ویرایش کن|لطفاً|لطفا|رو|را|کن|که|به|دارم)(?![\\p{L}\\p{N}])"), " ")
+            .replace(Regex("^(?:برای|واسه)\\s+"), " ")
             .replace("،", " ")
             .replace(".", " ")
             .replace(Regex("\\s+"), " ")
             .trim()
-            .takeIf { it.isNotBlank() }
+            .takeIf { it.length >= 2 }
+
+        val finalTitle = titleFromParam ?: linkedGoalTitle ?: stripped
+        val prefs = runCatching { preferencesRepository?.preferencesFlow?.first() }.getOrNull()
 
         return mapOf(
-            "title" to cleanedTitle,
+            "title" to finalTitle,
             "hour" to hour,
             "minute" to (minute ?: 0),
+            "second" to second,
             "days_offset" to daysOffset,
             "has_explicit_today" to hasExplicitToday,
             "is_daily" to isDaily,
-            "require_explicit_time" to requireExplicitTime
+            "require_explicit_time" to requireExplicitTime,
+            "target_type" to linkedTargetType,
+            "target_id" to linkedTargetId,
+            "period_clarification" to parsedMsgTime?.periodClarificationNote,
+            "sound_key" to prefs?.defaultAlarmSoundKey,
+            "sound_uri" to prefs?.defaultAlarmSoundUri
         )
     }
 

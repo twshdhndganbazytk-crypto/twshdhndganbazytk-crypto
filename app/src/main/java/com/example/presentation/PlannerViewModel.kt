@@ -57,7 +57,9 @@ import com.example.domain.support.SupportSendOutcome
 import com.example.domain.support.SupportSessionRefreshOutcome
 import com.example.notifications.NotificationHelper
 import com.example.notifications.ReminderScheduler
+import com.example.notifications.Tak1AlarmCoordinator
 import com.example.utilities.JalaliCalendar
+import com.example.utilities.PersianTextUtils
 import com.example.utilities.ServiceAvailabilityProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -98,7 +100,10 @@ class PlannerViewModel(
     private val supabaseRealtimeClient: SupabaseRealtimeClient? = null,
     private val appContext: Context? = null,
     private val activationRepository: Tak1ActivationRepository? = null,
-    private val billingGateway: Tak1BillingGateway = UnconfiguredTak1BillingGateway()
+    private val billingGateway: Tak1BillingGateway = UnconfiguredTak1BillingGateway(),
+    private val alarmCoordinator: Tak1AlarmCoordinator? = appContext?.let {
+        Tak1AlarmCoordinator(it, repository, reminderScheduler, preferencesRepository)
+    }
 ) : ViewModel() {
 
     private val pageSize = 20
@@ -574,21 +579,69 @@ class PlannerViewModel(
         }
     }
 
-    fun setDailySummaryReminder(enabled: Boolean, hour: Int, minute: Int) {
+    private fun buildPermissionWarningSuffix(): String {
+        val status = alarmCoordinator?.inspectPermissions() ?: return ""
+        if (!status.hasCriticalIssue) return ""
+        return " — توجه: ${status.missingItemsPersian().joinToString(" و ")} فعال نیست"
+    }
+
+    fun setDailySummaryReminder(
+        enabled: Boolean,
+        hour: Int,
+        minute: Int,
+        second: Int = 0,
+        soundKey: String = uiState.value.preferences.dailySummarySoundKey,
+        soundUri: String? = uiState.value.preferences.dailySummarySoundUri
+    ) {
         viewModelScope.launch {
-            preferencesRepository.setDailySummaryReminder(enabled, hour, minute)
-            if (enabled) {
-                reminderScheduler.scheduleDailyReminder(
-                    uniqueTag = "daily_summary_reminder",
-                    notificationId = 8001,
-                    title = "مرور روزانه همراه تک1",
-                    message = "وقت بررسی پیشرفت امروز و برنامه‌ریزی فردا است!",
+            val coordinator = alarmCoordinator
+            if (coordinator != null) {
+                coordinator.scheduleDailySummaryReminder(
+                    enabled = enabled,
                     hour = hour,
-                    minute = minute
+                    minute = minute,
+                    second = second,
+                    soundKey = soundKey,
+                    soundUri = soundUri
                 )
             } else {
-                reminderScheduler.cancelReminder("daily_summary_reminder")
+                preferencesRepository.setDailySummaryReminder(enabled, hour, minute, second, soundKey, soundUri)
+                if (enabled) {
+                    reminderScheduler.scheduleDailyReminder(
+                        uniqueTag = Tak1AlarmCoordinator.DAILY_SUMMARY_TAG,
+                        notificationId = Tak1AlarmCoordinator.DAILY_PLAN_NOTIFICATION_ID,
+                        title = "مرور برنامه روزانه همراه تک۱",
+                        message = "زمان جمع‌بندی و بررسی برنامه‌ها و کارهای امروز فرا رسیده است.",
+                        hour = hour,
+                        minute = minute,
+                        second = second,
+                        alarmSoundKey = soundKey,
+                        alarmSoundUri = soundUri,
+                        targetType = Tak1AlarmCoordinator.TARGET_DAILY_PLAN
+                    )
+                } else {
+                    reminderScheduler.cancelReminder(Tak1AlarmCoordinator.DAILY_SUMMARY_TAG)
+                }
             }
+            val msg = if (enabled) {
+                val timeStr = PersianTextUtils.formatTimeWithSeconds(
+                    hour,
+                    minute,
+                    second,
+                    uiState.value.preferences.usePersianDigits
+                )
+                "زنگ مرور روزانه برای ساعت $timeStr تنظیم شد.${buildPermissionWarningSuffix()}"
+            } else {
+                "زنگ مرور برنامه روزانه غیرفعال شد."
+            }
+            _feedback.emit(ActionFeedback.Success(msg))
+        }
+    }
+
+    fun setDefaultAlarmSound(soundKey: String, soundUri: String?) {
+        viewModelScope.launch {
+            preferencesRepository.setDefaultAlarmSound(soundKey, soundUri)
+            _feedback.emit(ActionFeedback.Success("نوای پیش‌فرض یادآورها ذخیره شد."))
         }
     }
 
@@ -641,6 +694,11 @@ class PlannerViewModel(
         reminderEnabled: Boolean,
         reminderHour: Int,
         reminderMinute: Int,
+        reminderSecond: Int = 0,
+        reminderEpochDay: Long? = null,
+        reminderRepeatingDaily: Boolean = true,
+        alarmSoundKey: String = "DEFAULT_ALARM",
+        alarmSoundUri: String? = null,
         targetAmount: Double? = null,
         currentAmount: Double = 0.0,
         amountUnit: String = "",
@@ -666,6 +724,12 @@ class PlannerViewModel(
                 } else {
                     progress.coerceIn(0, 100)
                 }
+                val finalStatus = if (effectiveProgress >= 100) "COMPLETED" else status
+                val resolvedReminderDay = if (!reminderRepeatingDaily) {
+                    reminderEpochDay ?: startEpochDay
+                } else {
+                    reminderEpochDay
+                }
                 val entity = GoalEntity(
                     id = goalId ?: 0L,
                     title = trimmed,
@@ -673,12 +737,17 @@ class PlannerViewModel(
                     categoryId = categoryId,
                     startEpochDay = startEpochDay,
                     endEpochDay = endEpochDay,
-                    status = if (effectiveProgress >= 100) "COMPLETED" else status,
+                    status = finalStatus,
                     progress = effectiveProgress,
                     priority = priority,
                     reminderEnabled = reminderEnabled,
-                    reminderHour = reminderHour,
-                    reminderMinute = reminderMinute,
+                    reminderHour = reminderHour.coerceIn(0, 23),
+                    reminderMinute = reminderMinute.coerceIn(0, 59),
+                    reminderSecond = reminderSecond.coerceIn(0, 59),
+                    reminderEpochDay = resolvedReminderDay,
+                    reminderRepeatingDaily = reminderRepeatingDaily,
+                    alarmSoundKey = alarmSoundKey,
+                    alarmSoundUri = alarmSoundUri,
                     createdAt = existing?.createdAt ?: System.currentTimeMillis(),
                     completedAt = if (effectiveProgress >= 100 || status == "COMPLETED") System.currentTimeMillis() else null,
                     targetAmount = effectiveTarget,
@@ -686,39 +755,74 @@ class PlannerViewModel(
                     amountUnit = effectiveUnit
                 )
                 val savedId = repository.saveGoal(entity)
-                val tag = "goal_$savedId"
-                if (reminderEnabled) {
-                    val reqId = reminderScheduler.scheduleDailyReminder(
-                        uniqueTag = tag,
-                        notificationId = 10000 + savedId.toInt(),
-                        title = "یادآور هدف: $trimmed",
-                        message = "امروز یک قدم به هدف «$trimmed» نزدیک‌تر شو!",
-                        hour = reminderHour,
-                        minute = reminderMinute
-                    )
-                    repository.replaceReminderForTarget(
-                        ReminderEntity(
-                            targetType = "GOAL",
-                            targetId = savedId,
-                            title = trimmed,
-                            message = "یادآور هدف",
-                            hour = reminderHour,
-                            minute = reminderMinute,
-                            epochDay = startEpochDay,
-                            isRepeatingDaily = true,
-                            workRequestUuid = reqId
-                        )
-                    )
+                val savedEntity = entity.copy(id = savedId)
+                val coordinator = alarmCoordinator
+                if (coordinator != null) {
+                    coordinator.scheduleGoalReminder(savedEntity)
                 } else {
-                    reminderScheduler.cancelReminder(tag)
-                    repository.removeReminderForTarget("GOAL", savedId)
+                    val tag = "goal_$savedId"
+                    if (reminderEnabled && finalStatus != "COMPLETED" && finalStatus != "ARCHIVED") {
+                        val remDay = resolvedReminderDay ?: startEpochDay
+                        val reqId = if (reminderRepeatingDaily) {
+                            reminderScheduler.scheduleDailyReminder(
+                                uniqueTag = tag,
+                                notificationId = 10000 + savedId.toInt(),
+                                title = trimmed,
+                                message = "زمان رسیدگی به هدف «$trimmed» است.",
+                                hour = savedEntity.reminderHour,
+                                minute = savedEntity.reminderMinute,
+                                second = savedEntity.reminderSecond,
+                                alarmSoundKey = alarmSoundKey,
+                                alarmSoundUri = alarmSoundUri,
+                                targetType = Tak1AlarmCoordinator.TARGET_GOAL
+                            )
+                        } else {
+                            reminderScheduler.scheduleOneTimeReminder(
+                                uniqueTag = tag,
+                                notificationId = 10000 + savedId.toInt(),
+                                title = trimmed,
+                                message = "زمان رسیدگی به هدف «$trimmed» است.",
+                                epochDay = remDay,
+                                hour = savedEntity.reminderHour,
+                                minute = savedEntity.reminderMinute,
+                                second = savedEntity.reminderSecond,
+                                alarmSoundKey = alarmSoundKey,
+                                alarmSoundUri = alarmSoundUri,
+                                targetType = Tak1AlarmCoordinator.TARGET_GOAL
+                            )
+                        }
+                        repository.replaceReminderForTarget(
+                            ReminderEntity(
+                                targetType = "GOAL",
+                                targetId = savedId,
+                                title = trimmed,
+                                message = "زمان رسیدگی به هدف «$trimmed» است.",
+                                hour = savedEntity.reminderHour,
+                                minute = savedEntity.reminderMinute,
+                                second = savedEntity.reminderSecond,
+                                epochDay = remDay,
+                                isRepeatingDaily = reminderRepeatingDaily,
+                                workRequestUuid = reqId,
+                                alarmSoundKey = alarmSoundKey,
+                                alarmSoundUri = alarmSoundUri
+                            )
+                        )
+                    } else {
+                        reminderScheduler.cancelReminder(tag)
+                        repository.removeReminderForTarget("GOAL", savedId)
+                    }
                 }
                 reminderScheduler.sendRegistrationNotification(
                     itemType = "هدف",
                     title = trimmed,
-                    details = "هدف با موفقیت ذخیره شد."
+                    details = if (reminderEnabled) {
+                        "همراه با یادآور ساعت ${PersianTextUtils.formatTimeWithSeconds(savedEntity.reminderHour, savedEntity.reminderMinute, savedEntity.reminderSecond, uiState.value.preferences.usePersianDigits)}"
+                    } else {
+                        "هدف با موفقیت ذخیره شد."
+                    }
                 )
-                _feedback.emit(ActionFeedback.Success("هدف با موفقیت ذخیره شد."))
+                val warnSuffix = if (reminderEnabled) buildPermissionWarningSuffix() else ""
+                _feedback.emit(ActionFeedback.Success("هدف با موفقیت ذخیره شد.$warnSuffix"))
                 onSaved()
             } catch (e: Exception) {
                 _feedback.emit(ActionFeedback.Error("خطا در ذخیره هدف: ${e.localizedMessage ?: ""}"))
@@ -734,9 +838,13 @@ class PlannerViewModel(
                 completedAt = if (newStatus == "COMPLETED") System.currentTimeMillis() else null
             )
             repository.updateGoal(updated)
-            if (newStatus == "COMPLETED") {
-                reminderScheduler.cancelReminder("goal_${goal.id}")
-                repository.removeReminderForTarget("GOAL", goal.id)
+            if (newStatus == "COMPLETED" || newStatus == "ARCHIVED") {
+                alarmCoordinator?.cancelForTarget(Tak1AlarmCoordinator.TARGET_GOAL, goal.id) ?: run {
+                    reminderScheduler.cancelReminder("goal_${goal.id}")
+                    repository.removeReminderForTarget("GOAL", goal.id)
+                }
+            } else if (updated.reminderEnabled) {
+                alarmCoordinator?.scheduleGoalReminder(updated)
             }
             _feedback.emit(ActionFeedback.Success("وضعیت هدف به‌روزرسانی شد."))
         }
@@ -750,19 +858,27 @@ class PlannerViewModel(
                 clamped > 0 && goal.status == "NOT_STARTED" -> "ACTIVE"
                 else -> goal.status
             }
-            repository.updateGoal(
-                goal.copy(
-                    progress = clamped,
-                    status = newStatus,
-                    completedAt = if (clamped == 100) System.currentTimeMillis() else null
-                )
+            val updated = goal.copy(
+                progress = clamped,
+                status = newStatus,
+                completedAt = if (clamped == 100) System.currentTimeMillis() else null
             )
+            repository.updateGoal(updated)
+            if (newStatus == "COMPLETED") {
+                alarmCoordinator?.cancelForTarget(Tak1AlarmCoordinator.TARGET_GOAL, goal.id) ?: run {
+                    reminderScheduler.cancelReminder("goal_${goal.id}")
+                    repository.removeReminderForTarget("GOAL", goal.id)
+                }
+            }
         }
     }
 
     fun deleteGoal(goalId: Long) {
         viewModelScope.launch {
-            reminderScheduler.cancelReminder("goal_$goalId")
+            alarmCoordinator?.cancelForTarget(Tak1AlarmCoordinator.TARGET_GOAL, goalId) ?: run {
+                reminderScheduler.cancelReminder("goal_$goalId")
+                repository.removeReminderForTarget("GOAL", goalId)
+            }
             repository.deleteGoal(goalId)
             _feedback.emit(ActionFeedback.Success("هدف حذف شد."))
         }
@@ -781,6 +897,9 @@ class PlannerViewModel(
         reminderEnabled: Boolean,
         reminderHour: Int,
         reminderMinute: Int,
+        reminderSecond: Int = 0,
+        alarmSoundKey: String = "DEFAULT_ALARM",
+        alarmSoundUri: String? = null,
         onSaved: () -> Unit
     ) {
         val trimmed = title.trim()
@@ -803,44 +922,61 @@ class PlannerViewModel(
                     currentStreak = existing?.currentStreak ?: 0,
                     bestStreak = existing?.bestStreak ?: 0,
                     reminderEnabled = reminderEnabled,
-                    reminderHour = reminderHour,
-                    reminderMinute = reminderMinute,
+                    reminderHour = reminderHour.coerceIn(0, 23),
+                    reminderMinute = reminderMinute.coerceIn(0, 59),
+                    reminderSecond = reminderSecond.coerceIn(0, 59),
+                    alarmSoundKey = alarmSoundKey,
+                    alarmSoundUri = alarmSoundUri,
                     createdAt = existing?.createdAt ?: System.currentTimeMillis()
                 )
                 val savedId = repository.saveHabit(entity)
-                val tag = "habit_$savedId"
-                if (reminderEnabled) {
-                    val reqId = reminderScheduler.scheduleDailyReminder(
-                        uniqueTag = tag,
-                        notificationId = 20000 + savedId.toInt(),
-                        title = "یادآور عادت: $trimmed",
-                        message = "زمان انجام عادت «$trimmed» فرا رسیده است!",
-                        hour = reminderHour,
-                        minute = reminderMinute
-                    )
-                    repository.replaceReminderForTarget(
-                        ReminderEntity(
-                            targetType = "HABIT",
-                            targetId = savedId,
-                            title = trimmed,
-                            message = "یادآور عادت",
-                            hour = reminderHour,
-                            minute = reminderMinute,
-                            epochDay = startEpochDay,
-                            isRepeatingDaily = true,
-                            workRequestUuid = reqId
-                        )
-                    )
+                val savedEntity = entity.copy(id = savedId)
+                val coordinator = alarmCoordinator
+                if (coordinator != null) {
+                    coordinator.scheduleHabitReminder(savedEntity)
                 } else {
-                    reminderScheduler.cancelReminder(tag)
-                    repository.removeReminderForTarget("HABIT", savedId)
+                    val tag = "habit_$savedId"
+                    if (reminderEnabled && status != "ARCHIVED") {
+                        val reqId = reminderScheduler.scheduleDailyReminder(
+                            uniqueTag = tag,
+                            notificationId = 20000 + savedId.toInt(),
+                            title = trimmed,
+                            message = "زمان انجام عادت «$trimmed» فرا رسیده است.",
+                            hour = savedEntity.reminderHour,
+                            minute = savedEntity.reminderMinute,
+                            second = savedEntity.reminderSecond,
+                            alarmSoundKey = alarmSoundKey,
+                            alarmSoundUri = alarmSoundUri,
+                            targetType = Tak1AlarmCoordinator.TARGET_HABIT
+                        )
+                        repository.replaceReminderForTarget(
+                            ReminderEntity(
+                                targetType = "HABIT",
+                                targetId = savedId,
+                                title = trimmed,
+                                message = "زمان انجام عادت «$trimmed» فرا رسیده است.",
+                                hour = savedEntity.reminderHour,
+                                minute = savedEntity.reminderMinute,
+                                second = savedEntity.reminderSecond,
+                                epochDay = startEpochDay,
+                                isRepeatingDaily = true,
+                                workRequestUuid = reqId,
+                                alarmSoundKey = alarmSoundKey,
+                                alarmSoundUri = alarmSoundUri
+                            )
+                        )
+                    } else {
+                        reminderScheduler.cancelReminder(tag)
+                        repository.removeReminderForTarget("HABIT", savedId)
+                    }
                 }
                 reminderScheduler.sendRegistrationNotification(
                     itemType = "عادت",
                     title = trimmed,
                     details = "عادت روزانه با موفقیت ذخیره شد."
                 )
-                _feedback.emit(ActionFeedback.Success("عادت با موفقیت ذخیره شد."))
+                val warnSuffix = if (reminderEnabled) buildPermissionWarningSuffix() else ""
+                _feedback.emit(ActionFeedback.Success("عادت با موفقیت ذخیره شد.$warnSuffix"))
                 onSaved()
             } catch (e: Exception) {
                 _feedback.emit(ActionFeedback.Error("خطا در ذخیره عادت."))
@@ -856,14 +992,26 @@ class PlannerViewModel(
 
     fun updateHabitStatus(habit: HabitEntity, newStatus: String) {
         viewModelScope.launch {
-            repository.updateHabit(habit.copy(status = newStatus))
+            val updated = habit.copy(status = newStatus)
+            repository.updateHabit(updated)
+            if (newStatus == "ARCHIVED" || !updated.reminderEnabled) {
+                alarmCoordinator?.cancelForTarget(Tak1AlarmCoordinator.TARGET_HABIT, habit.id) ?: run {
+                    reminderScheduler.cancelReminder("habit_${habit.id}")
+                    repository.removeReminderForTarget("HABIT", habit.id)
+                }
+            } else {
+                alarmCoordinator?.scheduleHabitReminder(updated)
+            }
             _feedback.emit(ActionFeedback.Success("وضعیت عادت تغییر کرد."))
         }
     }
 
     fun deleteHabit(habitId: Long) {
         viewModelScope.launch {
-            reminderScheduler.cancelReminder("habit_$habitId")
+            alarmCoordinator?.cancelForTarget(Tak1AlarmCoordinator.TARGET_HABIT, habitId) ?: run {
+                reminderScheduler.cancelReminder("habit_$habitId")
+                repository.removeReminderForTarget("HABIT", habitId)
+            }
             repository.deleteHabit(habitId)
             _feedback.emit(ActionFeedback.Success("عادت حذف شد."))
         }
@@ -883,6 +1031,10 @@ class PlannerViewModel(
         reminderEnabled: Boolean,
         reminderHour: Int,
         reminderMinute: Int,
+        reminderSecond: Int = 0,
+        reminderEpochDay: Long? = null,
+        alarmSoundKey: String = "DEFAULT_ALARM",
+        alarmSoundUri: String? = null,
         onSaved: () -> Unit
     ) {
         val trimmed = title.trim()
@@ -893,6 +1045,7 @@ class PlannerViewModel(
         viewModelScope.launch {
             try {
                 val existing = activityId?.let { repository.getActivityById(it) }
+                val effectiveReminderDay = reminderEpochDay ?: dateEpochDay
                 val entity = ActivityTaskEntity(
                     id = activityId ?: 0L,
                     title = trimmed,
@@ -906,46 +1059,64 @@ class PlannerViewModel(
                     isCompleted = existing?.isCompleted ?: false,
                     isArchived = existing?.isArchived ?: false,
                     reminderEnabled = reminderEnabled,
-                    reminderHour = reminderHour,
-                    reminderMinute = reminderMinute,
+                    reminderHour = reminderHour.coerceIn(0, 23),
+                    reminderMinute = reminderMinute.coerceIn(0, 59),
+                    reminderSecond = reminderSecond.coerceIn(0, 59),
+                    reminderEpochDay = effectiveReminderDay,
+                    alarmSoundKey = alarmSoundKey,
+                    alarmSoundUri = alarmSoundUri,
                     createdAt = existing?.createdAt ?: System.currentTimeMillis(),
                     completedAt = existing?.completedAt
                 )
                 val savedId = repository.saveActivity(entity)
-                val tag = "activity_$savedId"
-                if (reminderEnabled) {
-                    val reqId = reminderScheduler.scheduleOneTimeReminder(
-                        uniqueTag = tag,
-                        notificationId = 30000 + savedId.toInt(),
-                        title = "یادآور فعالیت: $trimmed",
-                        message = "فعالیت «$trimmed» برای امروز برنامه‌ریزی شده است.",
-                        epochDay = dateEpochDay,
-                        hour = reminderHour,
-                        minute = reminderMinute
-                    )
-                    repository.replaceReminderForTarget(
-                        ReminderEntity(
-                            targetType = "ACTIVITY",
-                            targetId = savedId,
-                            title = trimmed,
-                            message = "یادآور فعالیت",
-                            hour = reminderHour,
-                            minute = reminderMinute,
-                            epochDay = dateEpochDay,
-                            isRepeatingDaily = false,
-                            workRequestUuid = reqId
-                        )
-                    )
+                val savedEntity = entity.copy(id = savedId)
+                val coordinator = alarmCoordinator
+                if (coordinator != null) {
+                    coordinator.scheduleActivityReminder(savedEntity)
                 } else {
-                    reminderScheduler.cancelReminder(tag)
-                    repository.removeReminderForTarget("ACTIVITY", savedId)
+                    val tag = "activity_$savedId"
+                    if (reminderEnabled && !savedEntity.isCompleted && !savedEntity.isArchived) {
+                        val reqId = reminderScheduler.scheduleOneTimeReminder(
+                            uniqueTag = tag,
+                            notificationId = 30000 + savedId.toInt(),
+                            title = trimmed,
+                            message = "زمان انجام فعالیت «$trimmed» فرا رسیده است.",
+                            epochDay = effectiveReminderDay,
+                            hour = savedEntity.reminderHour,
+                            minute = savedEntity.reminderMinute,
+                            second = savedEntity.reminderSecond,
+                            alarmSoundKey = alarmSoundKey,
+                            alarmSoundUri = alarmSoundUri,
+                            targetType = Tak1AlarmCoordinator.TARGET_ACTIVITY
+                        )
+                        repository.replaceReminderForTarget(
+                            ReminderEntity(
+                                targetType = "ACTIVITY",
+                                targetId = savedId,
+                                title = trimmed,
+                                message = "زمان انجام فعالیت «$trimmed» فرا رسیده است.",
+                                hour = savedEntity.reminderHour,
+                                minute = savedEntity.reminderMinute,
+                                second = savedEntity.reminderSecond,
+                                epochDay = effectiveReminderDay,
+                                isRepeatingDaily = false,
+                                workRequestUuid = reqId,
+                                alarmSoundKey = alarmSoundKey,
+                                alarmSoundUri = alarmSoundUri
+                            )
+                        )
+                    } else {
+                        reminderScheduler.cancelReminder(tag)
+                        repository.removeReminderForTarget("ACTIVITY", savedId)
+                    }
                 }
                 reminderScheduler.sendRegistrationNotification(
                     itemType = "فعالیت",
                     title = trimmed,
                     details = "برای ${JalaliCalendar.formatEpochDayLabel(dateEpochDay, true)}"
                 )
-                _feedback.emit(ActionFeedback.Success("فعالیت با موفقیت ثبت شد."))
+                val warnSuffix = if (reminderEnabled) buildPermissionWarningSuffix() else ""
+                _feedback.emit(ActionFeedback.Success("فعالیت با موفقیت ثبت شد.$warnSuffix"))
                 onSaved()
             } catch (e: Exception) {
                 _feedback.emit(ActionFeedback.Error("خطا در ذخیره فعالیت."))
@@ -958,18 +1129,32 @@ class PlannerViewModel(
             val completing = !activity.isCompleted
             repository.toggleActivityComplete(activity)
             if (completing) {
-                reminderScheduler.cancelReminder("activity_${activity.id}")
-                repository.removeReminderForTarget("ACTIVITY", activity.id)
+                alarmCoordinator?.cancelForTarget(Tak1AlarmCoordinator.TARGET_ACTIVITY, activity.id) ?: run {
+                    reminderScheduler.cancelReminder("activity_${activity.id}")
+                    repository.removeReminderForTarget("ACTIVITY", activity.id)
+                }
+            } else if (activity.reminderEnabled && !activity.isArchived) {
+                alarmCoordinator?.scheduleActivityReminder(activity.copy(isCompleted = false))
             }
         }
     }
 
     fun toggleActivityArchive(activity: ActivityTaskEntity) {
         viewModelScope.launch {
-            repository.updateActivity(activity.copy(isArchived = !activity.isArchived))
+            val archiving = !activity.isArchived
+            val updated = activity.copy(isArchived = archiving)
+            repository.updateActivity(updated)
+            if (archiving) {
+                alarmCoordinator?.cancelForTarget(Tak1AlarmCoordinator.TARGET_ACTIVITY, activity.id) ?: run {
+                    reminderScheduler.cancelReminder("activity_${activity.id}")
+                    repository.removeReminderForTarget("ACTIVITY", activity.id)
+                }
+            } else if (updated.reminderEnabled && !updated.isCompleted) {
+                alarmCoordinator?.scheduleActivityReminder(updated)
+            }
             _feedback.emit(
                 ActionFeedback.Success(
-                    if (!activity.isArchived) "فعالیت بایگانی شد." else "فعالیت از بایگانی خارج شد."
+                    if (archiving) "فعالیت بایگانی شد." else "فعالیت از بایگانی خارج شد."
                 )
             )
         }
@@ -977,7 +1162,10 @@ class PlannerViewModel(
 
     fun deleteActivity(activity: ActivityTaskEntity) {
         viewModelScope.launch {
-            reminderScheduler.cancelReminder("activity_${activity.id}")
+            alarmCoordinator?.cancelForTarget(Tak1AlarmCoordinator.TARGET_ACTIVITY, activity.id) ?: run {
+                reminderScheduler.cancelReminder("activity_${activity.id}")
+                repository.removeReminderForTarget("ACTIVITY", activity.id)
+            }
             repository.deleteActivity(activity)
             _feedback.emit(ActionFeedback.Success("فعالیت حذف شد."))
         }
@@ -992,6 +1180,9 @@ class PlannerViewModel(
         executionMinute: Int,
         reminderEnabled: Boolean,
         steps: List<Pair<String, Int>>,
+        executionSecond: Int = 0,
+        alarmSoundKey: String = "DEFAULT_ALARM",
+        alarmSoundUri: String? = null,
         onSaved: () -> Unit
     ) {
         val trimmed = title.trim()
@@ -1000,17 +1191,23 @@ class PlannerViewModel(
             return
         }
         viewModelScope.launch {
-            val savedId = repository.saveRoutine(
-                RoutineEntity(
-                    id = routineId ?: 0L,
-                    title = trimmed,
-                    description = description.trim(),
-                    executionHour = executionHour,
-                    executionMinute = executionMinute,
-                    isActive = true,
-                    reminderEnabled = reminderEnabled
-                )
+            val existing = routineId?.let { repository.getRoutineById(it) }
+            val entity = RoutineEntity(
+                id = routineId ?: 0L,
+                title = trimmed,
+                description = description.trim(),
+                executionHour = executionHour.coerceIn(0, 23),
+                executionMinute = executionMinute.coerceIn(0, 59),
+                executionSecond = executionSecond.coerceIn(0, 59),
+                isActive = existing?.isActive ?: true,
+                reminderEnabled = reminderEnabled,
+                alarmSoundKey = alarmSoundKey,
+                alarmSoundUri = alarmSoundUri,
+                lastCompletedEpochDay = existing?.lastCompletedEpochDay,
+                completionCount = existing?.completionCount ?: 0,
+                createdAt = existing?.createdAt ?: System.currentTimeMillis()
             )
+            val savedId = repository.saveRoutine(entity)
             if (routineId == null) {
                 steps.filter { it.first.isNotBlank() }.forEachIndexed { idx, (stepTitle, mins) ->
                     repository.addRoutineStep(
@@ -1023,39 +1220,53 @@ class PlannerViewModel(
                     )
                 }
             }
-            val tag = "routine_$savedId"
-            if (reminderEnabled) {
-                val reqId = reminderScheduler.scheduleDailyReminder(
-                    uniqueTag = tag,
-                    notificationId = 40000 + savedId.toInt(),
-                    title = "زمان روتین: $trimmed",
-                    message = "وقت شروع روتین روزانه «$trimmed» است.",
-                    hour = executionHour,
-                    minute = executionMinute
-                )
-                repository.replaceReminderForTarget(
-                    ReminderEntity(
-                        targetType = "ROUTINE",
-                        targetId = savedId,
-                        title = trimmed,
-                        message = "یادآور روتین",
-                        hour = executionHour,
-                        minute = executionMinute,
-                        epochDay = JalaliCalendar.todayEpochDay(),
-                        isRepeatingDaily = true,
-                        workRequestUuid = reqId
-                    )
-                )
+            val savedEntity = entity.copy(id = savedId)
+            val coordinator = alarmCoordinator
+            if (coordinator != null) {
+                coordinator.scheduleRoutineReminder(savedEntity)
             } else {
-                reminderScheduler.cancelReminder(tag)
-                repository.removeReminderForTarget("ROUTINE", savedId)
+                val tag = "routine_$savedId"
+                if (reminderEnabled) {
+                    val reqId = reminderScheduler.scheduleDailyReminder(
+                        uniqueTag = tag,
+                        notificationId = 40000 + savedId.toInt(),
+                        title = trimmed,
+                        message = "زمان اجرای روتین «$trimmed» فرا رسیده است.",
+                        hour = savedEntity.executionHour,
+                        minute = savedEntity.executionMinute,
+                        second = savedEntity.executionSecond,
+                        alarmSoundKey = alarmSoundKey,
+                        alarmSoundUri = alarmSoundUri,
+                        targetType = Tak1AlarmCoordinator.TARGET_ROUTINE
+                    )
+                    repository.replaceReminderForTarget(
+                        ReminderEntity(
+                            targetType = "ROUTINE",
+                            targetId = savedId,
+                            title = trimmed,
+                            message = "زمان اجرای روتین «$trimmed» فرا رسیده است.",
+                            hour = savedEntity.executionHour,
+                            minute = savedEntity.executionMinute,
+                            second = savedEntity.executionSecond,
+                            epochDay = JalaliCalendar.todayEpochDay(),
+                            isRepeatingDaily = true,
+                            workRequestUuid = reqId,
+                            alarmSoundKey = alarmSoundKey,
+                            alarmSoundUri = alarmSoundUri
+                        )
+                    )
+                } else {
+                    reminderScheduler.cancelReminder(tag)
+                    repository.removeReminderForTarget("ROUTINE", savedId)
+                }
             }
             reminderScheduler.sendRegistrationNotification(
                 itemType = "روتین",
                 title = trimmed,
                 details = "روتین روزانه با موفقیت ثبت شد."
             )
-            _feedback.emit(ActionFeedback.Success("روتین ذخیره شد."))
+            val warnSuffix = if (reminderEnabled) buildPermissionWarningSuffix() else ""
+            _feedback.emit(ActionFeedback.Success("روتین ذخیره شد.$warnSuffix"))
             onSaved()
         }
     }
@@ -1088,7 +1299,10 @@ class PlannerViewModel(
 
     fun deleteRoutine(routineId: Long) {
         viewModelScope.launch {
-            reminderScheduler.cancelReminder("routine_$routineId")
+            alarmCoordinator?.cancelForTarget(Tak1AlarmCoordinator.TARGET_ROUTINE, routineId) ?: run {
+                reminderScheduler.cancelReminder("routine_$routineId")
+                repository.removeReminderForTarget("ROUTINE", routineId)
+            }
             repository.deleteRoutine(routineId)
             _feedback.emit(ActionFeedback.Success("روتین حذف شد."))
         }
@@ -2522,7 +2736,8 @@ class PlannerViewModel(
                         supabaseRealtimeClient = app.supabaseRealtimeClient,
                         appContext = app.applicationContext,
                         activationRepository = app.activationRepository,
-                        billingGateway = app.billingGateway
+                        billingGateway = app.billingGateway,
+                        alarmCoordinator = app.alarmCoordinator
                     ) as T
                 }
             }

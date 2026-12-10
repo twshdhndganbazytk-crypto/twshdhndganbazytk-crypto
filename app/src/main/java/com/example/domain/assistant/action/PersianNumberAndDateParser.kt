@@ -290,4 +290,200 @@ object PersianNumberAndDateParser {
         digitGroup.toIntOrNull()?.let { return it }
         return wordNumbers[wordGroup]?.toInt()
     }
+
+    private val persianHourWords = mapOf(
+        "صفر" to 0, "دوازده شب" to 0,
+        "یک" to 1, "یه" to 1,
+        "دو" to 2, "سه" to 3, "چهار" to 4, "پنج" to 5,
+        "شش" to 6, "شیش" to 6, "هفت" to 7, "هشت" to 8,
+        "نه" to 9, "ده" to 10, "یازده" to 11, "دوازده" to 12,
+        "سیزده" to 13, "چهارده" to 14, "پانزده" to 15, "پونزده" to 15,
+        "شانزده" to 16, "هفده" to 17, "هجده" to 18, "نوزده" to 19,
+        "بیست" to 20, "بیست و یک" to 21, "بیست و دو" to 22,
+        "بیست و سه" to 23, "بیست و چهار" to 24
+    )
+
+    private val periodTokenRegex = Regex(
+        "(?<![\\p{L}\\p{N}])(بعد\\s*از\\s*ظهر|بعدازظهر|بامداد|صبح|ظهر|عصر|شب|am|pm)(?![\\p{L}\\p{N}])",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun parseTimeExpression(raw: String): ParsedExactTimeResult? {
+        val norm = normalizeForParsing(raw)
+        if (norm.isBlank()) return null
+
+        // 1. Explicit numeric time with colons: HH:mm or HH:mm:ss (e.g., 23:59:45, 24:30, 1:42, ساعت ۱۳:۳۰)
+        val colonRegex = Regex(
+            "(?:(?:ساعت|at)\\s*)?(\\d{1,2})\\s*[:：]\\s*(\\d{1,2})(?:\\s*[:：]\\s*(\\d{1,2}))?(?:\\s*(بعد\\s*از\\s*ظهر|بعدازظهر|بامداد|صبح|ظهر|عصر|شب|am|pm))?",
+            RegexOption.IGNORE_CASE
+        )
+        colonRegex.find(norm)?.let { m ->
+            val rawH = m.groupValues[1].toIntOrNull() ?: return@let
+            val rawM = m.groupValues[2].toIntOrNull() ?: return@let
+            val rawS = m.groupValues[3].toIntOrNull() ?: 0
+            if (rawH == 24) {
+                return ParsedExactTimeResult(
+                    hour = null,
+                    minute = null,
+                    second = 0,
+                    isInvalidOver24 = true,
+                    suggestedNextDayHour = 0,
+                    suggestedNextDayMinute = rawM.coerceIn(0, 59),
+                    suggestedNextDaySecond = rawS.coerceIn(0, 59),
+                    matchedText = m.value.trim()
+                )
+            }
+            if (rawH > 24 || rawM > 59 || rawS > 59) {
+                return ParsedExactTimeResult(
+                    hour = null,
+                    minute = null,
+                    second = 0,
+                    isInvalidOver24 = true,
+                    suggestedNextDayHour = null,
+                    suggestedNextDayMinute = null,
+                    matchedText = m.value.trim()
+                )
+            }
+            val directPeriod = m.groupValues[4].takeIf { it.isNotBlank() }
+                ?: periodTokenRegex.find(norm)?.groupValues?.get(1)
+            val resolvedHour = applyPeriodModifier(rawH, directPeriod)
+            val ambiguityNote = buildPeriodClarificationIfAmbiguous(
+                rawHour = rawH,
+                resolvedHour = resolvedHour,
+                minute = rawM,
+                second = rawS,
+                explicitPeriod = directPeriod
+            )
+            return ParsedExactTimeResult(
+                hour = resolvedHour,
+                minute = rawM,
+                second = rawS,
+                periodClarificationNote = ambiguityNote,
+                matchedText = m.value.trim()
+            )
+        }
+
+        // 2. Digit or Persian word hours with half/quarter/minute phrases, requiring "ساعت" or "at" before hour
+        val hourWordPattern = persianHourWords.keys.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) }
+        val spokenRegex = Regex(
+            "(?:ساعت|at)\\s*(?:(\\d{1,2})|($hourWordPattern))(?:\\s+و\\s+(سه\\s+ربع|ربع|نیم|(\\d{1,2})\\s*(?:دقیقه)?))?(?:\\s+(?:و\\s*)?(\\d{1,2})\\s*ثانیه)?(?:\\s*(بعد\\s*از\\s*ظهر|بعدازظهر|بامداد|صبح|ظهر|عصر|شب|am|pm))?",
+            RegexOption.IGNORE_CASE
+        )
+        spokenRegex.find(norm)?.let { m ->
+            val digitH = m.groupValues[1].toIntOrNull()
+            val wordH = persianHourWords[m.groupValues[2]]
+            val rawH = digitH ?: wordH ?: return@let
+            val fractionToken = m.groupValues[3].trim()
+            val explicitMin = m.groupValues[4].toIntOrNull()
+            val rawM = when {
+                explicitMin != null -> explicitMin
+                fractionToken.contains("سه") && fractionToken.contains("ربع") -> 45
+                fractionToken.contains("ربع") -> 15
+                fractionToken.contains("نیم") -> 30
+                else -> 0
+            }
+            val rawS = m.groupValues[5].toIntOrNull() ?: 0
+
+            if (rawH == 24) {
+                return ParsedExactTimeResult(
+                    hour = null,
+                    minute = null,
+                    second = 0,
+                    isInvalidOver24 = true,
+                    suggestedNextDayHour = 0,
+                    suggestedNextDayMinute = rawM.coerceIn(0, 59),
+                    suggestedNextDaySecond = rawS.coerceIn(0, 59),
+                    matchedText = m.value.trim()
+                )
+            }
+            if (rawH > 24 || rawM > 59 || rawS > 59) {
+                return ParsedExactTimeResult(
+                    hour = null,
+                    minute = null,
+                    second = 0,
+                    isInvalidOver24 = true,
+                    matchedText = m.value.trim()
+                )
+            }
+
+            val directPeriod = m.groupValues[6].takeIf { it.isNotBlank() }
+                ?: periodTokenRegex.find(norm)?.groupValues?.get(1)
+            val resolvedHour = applyPeriodModifier(rawH, directPeriod)
+            val ambiguityNote = buildPeriodClarificationIfAmbiguous(
+                rawHour = rawH,
+                resolvedHour = resolvedHour,
+                minute = rawM,
+                second = rawS,
+                explicitPeriod = directPeriod
+            )
+            return ParsedExactTimeResult(
+                hour = resolvedHour,
+                minute = rawM,
+                second = rawS,
+                periodClarificationNote = ambiguityNote,
+                matchedText = m.value.trim()
+            )
+        }
+
+        return null
+    }
+
+    fun stripTimeExpressions(raw: String): String {
+        val norm = normalizeForParsing(raw)
+        val hourWordPattern = persianHourWords.keys.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) }
+        return norm
+            .replace(
+                Regex(
+                    "(?:(?:ساعت|at)\\s*)?\\d{1,2}\\s*[:：]\\s*\\d{1,2}(?:\\s*[:：]\\s*\\d{1,2})?(?:\\s*(?:بعد\\s*از\\s*ظهر|بعدازظهر|بامداد|صبح|ظهر|عصر|شب|am|pm))?",
+                    RegexOption.IGNORE_CASE
+                ),
+                " "
+            )
+            .replace(
+                Regex(
+                    "(?:ساعت|at)\\s*(?:\\d{1,2}|$hourWordPattern)(?:\\s+و\\s+(?:سه\\s+ربع|ربع|نیم|\\d{1,2}\\s*(?:دقیقه)?))?(?:\\s+(?:و\\s*)?\\d{1,2}\\s*ثانیه)?(?:\\s*(?:بعد\\s*از\\s*ظهر|بعدازظهر|بامداد|صبح|ظهر|عصر|شب|am|pm))?",
+                    RegexOption.IGNORE_CASE
+                ),
+                " "
+            )
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun applyPeriodModifier(rawHour: Int, period: String?): Int {
+        val h = rawHour.coerceIn(0, 23)
+        val p = period?.replace(Regex("\\s+"), "")?.lowercase().orEmpty()
+        return when {
+            p in listOf("عصر", "بعدازظهر", "شب", "pm") && h in 1..11 -> h + 12
+            p == "ظهر" && h in 1..4 -> h + 12
+            p in listOf("صبح", "بامداد", "am") && h == 12 -> 0
+            else -> h
+        }
+    }
+
+    private fun buildPeriodClarificationIfAmbiguous(
+        rawHour: Int,
+        resolvedHour: Int,
+        minute: Int,
+        second: Int,
+        explicitPeriod: String?
+    ): String? {
+        if (!explicitPeriod.isNullOrBlank()) return null
+        if (rawHour !in 1..11) return null
+        val amLabel = PersianTextUtils.formatSmartExactTime(resolvedHour, minute, second, true)
+        val pmLabel = PersianTextUtils.formatSmartExactTime((resolvedHour + 12).coerceAtMost(23), minute, second, true)
+        return "ساعت $amLabel (بامداد/صبح) ثبت شد؛ اگر منظورتان $pmLabel (بعدازظهر/شب) است می‌توانید زمان را ویرایش کنید."
+    }
 }
+
+data class ParsedExactTimeResult(
+    val hour: Int?,
+    val minute: Int?,
+    val second: Int = 0,
+    val isInvalidOver24: Boolean = false,
+    val suggestedNextDayHour: Int? = null,
+    val suggestedNextDayMinute: Int? = null,
+    val suggestedNextDaySecond: Int = 0,
+    val periodClarificationNote: String? = null,
+    val matchedText: String = ""
+)

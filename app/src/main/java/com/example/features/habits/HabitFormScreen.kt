@@ -15,7 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Repeat
@@ -36,15 +35,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.components.CategoryPickerDialog
 import com.example.components.FormBottomActionBar
 import com.example.components.FormOutlinedInput
 import com.example.components.FormSelectorCard
 import com.example.components.JalaliDatePickerDialog
-import com.example.components.PersianTimePickerDialog
 import com.example.components.SubScreenTopBar
+import com.example.components.Tak1ReminderSection
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.HabitEntity
 import com.example.domain.HabitFrequency
@@ -62,6 +60,8 @@ fun HabitFormScreen(
     existingHabit: HabitEntity?,
     categories: List<CategoryEntity>,
     usePersianDigits: Boolean,
+    defaultAlarmSoundKey: String = "DEFAULT_ALARM",
+    defaultAlarmSoundUri: String? = null,
     onSave: (
         habitId: Long?,
         title: String,
@@ -73,7 +73,10 @@ fun HabitFormScreen(
         status: String,
         reminderEnabled: Boolean,
         reminderHour: Int,
-        reminderMinute: Int
+        reminderMinute: Int,
+        reminderSecond: Int,
+        alarmSoundKey: String,
+        alarmSoundUri: String?
     ) -> Unit,
     onCancel: () -> Unit
 ) {
@@ -88,7 +91,11 @@ fun HabitFormScreen(
     var reminderEnabled by remember { mutableStateOf(existingHabit?.reminderEnabled ?: false) }
     var reminderHour by remember { mutableIntStateOf(existingHabit?.reminderHour ?: 8) }
     var reminderMinute by remember { mutableIntStateOf(existingHabit?.reminderMinute ?: 30) }
+    var reminderSecond by remember { mutableIntStateOf(existingHabit?.reminderSecond ?: 0) }
+    var alarmSoundKey by remember { mutableStateOf(existingHabit?.alarmSoundKey ?: defaultAlarmSoundKey) }
+    var alarmSoundUri by remember { mutableStateOf(existingHabit?.alarmSoundUri ?: defaultAlarmSoundUri) }
     var showMore by remember { mutableStateOf(existingHabit != null) }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(existingHabit?.id) {
         if (existingHabit != null) {
@@ -102,12 +109,14 @@ fun HabitFormScreen(
             reminderEnabled = existingHabit.reminderEnabled
             reminderHour = existingHabit.reminderHour
             reminderMinute = existingHabit.reminderMinute
+            reminderSecond = existingHabit.reminderSecond
+            alarmSoundKey = existingHabit.alarmSoundKey
+            alarmSoundUri = existingHabit.alarmSoundUri
         }
     }
 
     var showCategoryDialog by remember { mutableStateOf(false) }
     var showDateDialog by remember { mutableStateOf(false) }
-    var showTimeDialog by remember { mutableStateOf(false) }
 
     val selectedCategoryName = categories.firstOrNull { it.id == selectedCategoryId }?.name ?: "انتخاب"
 
@@ -131,11 +140,23 @@ fun HabitFormScreen(
         ) {
             FormOutlinedInput(
                 value = title,
-                onValueChange = { title = it },
+                onValueChange = {
+                    title = it
+                    validationError = null
+                },
                 label = "عنوان عادت",
                 placeholder = "مثلاً: ۲۰ دقیقه مطالعه روزانه",
                 testTag = "habit_title_input"
             )
+
+            validationError?.let { err ->
+                Text(
+                    text = err,
+                    color = com.example.ui.theme.DangerRed,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
 
             FormSelectorCard(
                 icon = Icons.Filled.GridView,
@@ -167,15 +188,32 @@ fun HabitFormScreen(
                 onClick = { showDateDialog = true }
             )
 
-            FormSelectorCard(
-                icon = Icons.Filled.Alarm,
-                label = "یادآوری",
-                pillText = if (reminderEnabled) {
-                    PersianTextUtils.formatTime(reminderHour, reminderMinute, usePersianDigits)
-                } else {
-                    PersianTextUtils.formatInt(0, usePersianDigits)
+            Tak1ReminderSection(
+                testTagPrefix = "habit",
+                selectorCardTestTag = "habit_reminder_selector",
+                reminderEnabled = reminderEnabled,
+                onReminderEnabledChange = { reminderEnabled = it },
+                reminderHour = reminderHour,
+                reminderMinute = reminderMinute,
+                reminderSecond = reminderSecond,
+                onExactTimeChange = { h, m, s, _ ->
+                    reminderHour = h
+                    reminderMinute = m
+                    reminderSecond = s
                 },
-                onClick = { showTimeDialog = true }
+                reminderEpochDay = startEpochDay,
+                onEpochDayChange = { startEpochDay = it },
+                isRepeatingDaily = true,
+                onRepeatingDailyChange = null,
+                showDateSelector = false,
+                alarmSoundKey = alarmSoundKey,
+                alarmSoundUri = alarmSoundUri,
+                onAlarmSoundChange = { key, uri ->
+                    alarmSoundKey = key
+                    alarmSoundUri = uri
+                },
+                usePersianDigits = usePersianDigits,
+                itemTitlePreview = title
             )
 
             Row(
@@ -230,20 +268,6 @@ fun HabitFormScreen(
                                 )
                             }
                         }
-                        if (reminderEnabled) {
-                            Surface(
-                                onClick = { reminderEnabled = false },
-                                shape = RoundedCornerShape(8.dp),
-                                color = accent.pillBg
-                            ) {
-                                Text(
-                                    text = "غیرفعال‌سازی یادآور",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = accent.primary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -254,7 +278,7 @@ fun HabitFormScreen(
             ) {
                 val freqTxt = HabitFrequency.fromKey(frequencyType).persianLabel
                 val alarmTxt = if (reminderEnabled) {
-                    "یادآور ساعت ${PersianTextUtils.formatTime(reminderHour, reminderMinute, usePersianDigits)}"
+                    "یادآور ساعت ${PersianTextUtils.formatSmartExactTime(reminderHour, reminderMinute, reminderSecond, usePersianDigits)}"
                 } else {
                     "بدون یادآور"
                 }
@@ -270,7 +294,10 @@ fun HabitFormScreen(
 
         FormBottomActionBar(
             onSubmit = {
-                if (title.isBlank()) return@FormBottomActionBar
+                if (title.isBlank()) {
+                    validationError = "لطفاً عنوان عادت را وارد کنید."
+                    return@FormBottomActionBar
+                }
                 onSave(
                     existingHabit?.id,
                     title.trim(),
@@ -282,7 +309,10 @@ fun HabitFormScreen(
                     status,
                     reminderEnabled,
                     reminderHour,
-                    reminderMinute
+                    reminderMinute,
+                    reminderSecond,
+                    alarmSoundKey,
+                    alarmSoundUri
                 )
             },
             onCancel = onCancel
@@ -310,21 +340,6 @@ fun HabitFormScreen(
                 showDateDialog = false
             },
             onDismiss = { showDateDialog = false }
-        )
-    }
-
-    if (showTimeDialog) {
-        PersianTimePickerDialog(
-            initialHour = reminderHour,
-            initialMinute = reminderMinute,
-            usePersianDigits = usePersianDigits,
-            onTimeSelected = { h, m ->
-                reminderHour = h
-                reminderMinute = m
-                reminderEnabled = true
-                showTimeDialog = false
-            },
-            onDismiss = { showTimeDialog = false }
         )
     }
 }

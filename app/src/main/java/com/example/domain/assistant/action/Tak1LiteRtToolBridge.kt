@@ -97,14 +97,16 @@ object Tak1LiteRtToolBridge {
         "create_reminder" to """
             {
               "name": "create_reminder",
-              "description": "Schedule a local alarm reminder with explicit hour and minute.",
+              "description": "Schedule an exact local offline alarm reminder with hour (0..23), minute (0..59), optional second (0..59), and days_offset.",
               "parameters": {
                 "type": "object",
                 "properties": {
                   "title": {"type": "string", "description": "Reminder title"},
                   "hour": {"type": "integer", "description": "Hour 0..23"},
                   "minute": {"type": "integer", "description": "Minute 0..59"},
-                  "days_offset": {"type": "integer", "description": "0=today, 1=tomorrow"}
+                  "second": {"type": "integer", "description": "Optional second 0..59"},
+                  "days_offset": {"type": "integer", "description": "0=today, 1=tomorrow"},
+                  "is_daily": {"type": "boolean", "description": "true if repeating daily"}
                 },
                 "required": ["title", "hour"]
               }

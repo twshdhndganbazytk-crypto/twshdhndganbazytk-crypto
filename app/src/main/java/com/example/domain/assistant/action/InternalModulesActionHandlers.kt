@@ -9,6 +9,7 @@ import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.PlannerRepository
 import com.example.domain.assistant.ToolExecutionResult
 import com.example.notifications.ReminderScheduler
+import com.example.notifications.Tak1AlarmCoordinator
 import com.example.utilities.JalaliCalendar
 import com.example.utilities.PersianTextUtils
 import kotlinx.coroutines.flow.first
@@ -18,7 +19,8 @@ import kotlin.math.roundToInt
 class InternalModulesActionHandlers(
     private val repository: PlannerRepository,
     private val preferencesRepository: UserPreferencesRepository? = null,
-    private val reminderScheduler: ReminderScheduler? = null
+    private val reminderScheduler: ReminderScheduler? = null,
+    private val alarmCoordinator: Tak1AlarmCoordinator? = null
 ) {
 
     // -------- Habits (List) --------
@@ -95,18 +97,23 @@ class InternalModulesActionHandlers(
                 ?.takeIf { it.length >= 2 }
             ?: if (norm.contains("صبح")) "روتین صبحگاهی" else if (norm.contains("شب")) "روتین شبانه" else "روتین جدید"
 
-        val timeMatch = Regex("(?:ساعت|at)\\s*(\\d{1,2})(?:[:.](\\d{1,2}))?(?:\\s*(صبح|عصر|شب|pm))?").find(norm)
-        val parsedHour = timeMatch?.groupValues?.get(1)?.toIntOrNull()?.let { h ->
-            val period = timeMatch.groupValues[3]
-            if ((period == "عصر" || period == "شب" || period == "pm") && h in 1..11) h + 12 else h
-        }?.coerceIn(0, 23)
-        val parsedMinute = timeMatch?.groupValues?.get(2)?.toIntOrNull()?.coerceIn(0, 59)
+        val parsedTime = PersianNumberAndDateParser.parseTimeExpression(norm)
+        if (parsedTime?.isInvalidOver24 == true) {
+            return ToolExecutionResult(
+                executed = false,
+                actionTag = null,
+                summaryText = "ساعت واردشده در قالب ۲۴ ساعته نامعتبر است (بازه مجاز ۰۰:۰۰ تا ۲۳:۵۹)."
+            )
+        }
 
         val hour = params?.takeIf { it.has("hour") }?.optInt("hour", 7)?.coerceIn(0, 23)
-            ?: parsedHour
+            ?: parsedTime?.hour
             ?: if (norm.contains("شب")) 22 else 7
         val minute = params?.takeIf { it.has("minute") }?.optInt("minute", 0)?.coerceIn(0, 59)
-            ?: parsedMinute
+            ?: parsedTime?.minute
+            ?: 0
+        val second = params?.takeIf { it.has("second") }?.optInt("second", 0)?.coerceIn(0, 59)
+            ?: parsedTime?.second
             ?: 0
         val reminderEnabled = params?.optBoolean("reminder", true) ?: true
 
@@ -115,6 +122,7 @@ class InternalModulesActionHandlers(
                 title = rawTitle,
                 executionHour = hour,
                 executionMinute = minute,
+                executionSecond = second,
                 reminderEnabled = reminderEnabled,
                 isActive = true
             )
@@ -145,30 +153,36 @@ class InternalModulesActionHandlers(
             )
         }
         val savedSteps = repository.getRoutineStepsOnce(verified.id)
-        val timeStr = PersianTextUtils.formatTime(verified.executionHour, verified.executionMinute, true)
+        val timeStr = PersianTextUtils.formatSmartExactTime(verified.executionHour, verified.executionMinute, verified.executionSecond, true)
 
         if (verified.reminderEnabled) {
-            repository.replaceReminderForTarget(
-                ReminderEntity(
-                    targetType = "ROUTINE",
-                    targetId = verified.id,
-                    title = "یادآور روتین: ${verified.title}",
+            if (alarmCoordinator != null) {
+                alarmCoordinator.scheduleRoutineReminder(verified)
+            } else {
+                repository.replaceReminderForTarget(
+                    ReminderEntity(
+                        targetType = "ROUTINE",
+                        targetId = verified.id,
+                        title = verified.title,
+                        message = "زمان شروع روتین «${verified.title}» فرا رسید.",
+                        hour = verified.executionHour,
+                        minute = verified.executionMinute,
+                        second = verified.executionSecond,
+                        epochDay = JalaliCalendar.todayEpochDay(),
+                        isRepeatingDaily = true,
+                        isEnabled = true
+                    )
+                )
+                reminderScheduler?.scheduleDailyReminder(
+                    uniqueTag = "routine_${verified.id}",
+                    notificationId = (40_000 + verified.id).toInt(),
+                    title = verified.title,
                     message = "زمان شروع روتین «${verified.title}» فرا رسید.",
                     hour = verified.executionHour,
                     minute = verified.executionMinute,
-                    epochDay = JalaliCalendar.todayEpochDay(),
-                    isRepeatingDaily = true,
-                    isEnabled = true
+                    second = verified.executionSecond
                 )
-            )
-            reminderScheduler?.scheduleDailyReminder(
-                uniqueTag = "routine_${verified.id}",
-                notificationId = (40_000 + verified.id).toInt(),
-                title = "یادآور روتین: ${verified.title}",
-                message = "زمان شروع روتین «${verified.title}» فرا رسید.",
-                hour = verified.executionHour,
-                minute = verified.executionMinute
-            )
+            }
         }
         reminderScheduler?.sendRegistrationNotification(
             itemType = "روتین",
@@ -269,8 +283,12 @@ class InternalModulesActionHandlers(
         val routineId = json?.optLong("routineId", 0L) ?: 0L
         val routine = repository.getRoutineById(routineId)
             ?: return ToolExecutionResult(false, null, "روتین مورد نظر پیدا نشد.")
-        reminderScheduler?.cancelReminder("routine_${routine.id}")
-        repository.removeReminderForTarget("ROUTINE", routine.id)
+        if (alarmCoordinator != null) {
+            alarmCoordinator.cancelForTarget(Tak1AlarmCoordinator.TARGET_ROUTINE, routine.id)
+        } else {
+            reminderScheduler?.cancelReminder("routine_${routine.id}")
+            repository.removeReminderForTarget("ROUTINE", routine.id)
+        }
         repository.deleteRoutine(routineId)
         if (repository.getRoutineById(routineId) != null) {
             return ToolExecutionResult(false, null, "حذف روتین در پایگاه‌داده تأیید نشد.")

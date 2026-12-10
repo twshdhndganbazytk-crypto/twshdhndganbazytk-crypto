@@ -9,6 +9,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -16,6 +17,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.example.MainActivity
 import com.example.R
 
@@ -24,23 +26,28 @@ class AlarmSoundService : Service() {
     private var mediaPlayer: MediaPlayer? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var vibrator: Vibrator? = null
+    private var activeNotificationId: Int = 88888
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
-        val title = intent?.getStringExtra(EXTRA_TITLE) ?: "یادآور همراه تک۱"
-        val message = intent?.getStringExtra(EXTRA_MESSAGE) ?: "زمان موعود فرا رسیده است."
+        val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "یادآور همراه تک۱"
+        val message = intent?.getStringExtra(EXTRA_MESSAGE)?.takeIf { it.isNotBlank() }
+            ?: "زمان انجام فعالیتی است که برای آن یادآوری تنظیم کرده بودید."
         val notificationId = intent?.getIntExtra(EXTRA_NOTIFICATION_ID, 88888) ?: 88888
+        val soundKey = intent?.getStringExtra(EXTRA_SOUND_KEY) ?: AlarmSoundOption.DEFAULT_ALARM.key
+        val soundUri = intent?.getStringExtra(EXTRA_SOUND_URI)
+        val targetType = intent?.getStringExtra(EXTRA_TARGET_TYPE) ?: Tak1AlarmCoordinator.TARGET_CUSTOM
 
         if (action == ACTION_STOP_ALARM) {
-            stopAlarm()
+            stopAlarm(notificationId)
             stopSelf()
             return START_NOT_STICKY
         }
 
         if (action == ACTION_SNOOZE_ALARM) {
-            stopAlarm()
+            stopAlarm(notificationId)
             val uniqueTag = intent?.getStringExtra(EXTRA_UNIQUE_TAG) ?: "snooze_${notificationId}"
             val cleanMessage = message.removeSuffix(" (تعویق‌یافته)")
             ReminderScheduler(applicationContext).scheduleSnoozeReminder(
@@ -48,14 +55,25 @@ class AlarmSoundService : Service() {
                 notificationId = notificationId,
                 title = title,
                 message = "$cleanMessage (تعویق‌یافته)",
-                delayMillis = 5 * 60 * 1000L
+                delayMillis = 5 * 60 * 1000L,
+                alarmSoundKey = soundKey,
+                alarmSoundUri = soundUri,
+                targetType = targetType
             )
             stopSelf()
             return START_NOT_STICKY
         }
 
+        activeNotificationId = notificationId
         acquireWakeLock()
-        startForegroundServiceAndPlaySound(notificationId, title, message, intent)
+        startForegroundServiceAndPlaySound(
+            notificationId = notificationId,
+            title = title,
+            message = message,
+            soundKey = soundKey,
+            soundUri = soundUri,
+            originalIntent = intent
+        )
 
         return START_STICKY
     }
@@ -77,6 +95,8 @@ class AlarmSoundService : Service() {
         notificationId: Int,
         title: String,
         message: String,
+        soundKey: String,
+        soundUri: String?,
         originalIntent: Intent?
     ) {
         val channelId = "tak1_alarm_service_channel"
@@ -95,6 +115,7 @@ class AlarmSoundService : Service() {
 
         val stopIntent = Intent(this, AlarmSoundService::class.java).apply {
             action = ACTION_STOP_ALARM
+            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
         }
         val stopPi = PendingIntent.getService(
             this,
@@ -106,6 +127,7 @@ class AlarmSoundService : Service() {
         val snoozeIntent = Intent(this, AlarmSoundService::class.java).apply {
             action = ACTION_SNOOZE_ALARM
             putExtras(originalIntent ?: Intent())
+            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
         }
         val snoozePi = PendingIntent.getService(
             this,
@@ -131,6 +153,7 @@ class AlarmSoundService : Service() {
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
             .setContentIntent(mainPi)
@@ -141,27 +164,43 @@ class AlarmSoundService : Service() {
         startForeground(notificationId, notification)
 
         startAlarmVibration()
+        playAlarmAudioWithFallback(soundKey, soundUri)
+    }
 
-        try {
-            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+    private fun playAlarmAudioWithFallback(soundKey: String, soundUri: String?) {
+        val candidates = listOfNotNull(
+            AlarmSoundCatalog.resolvePlayableUri(applicationContext, soundKey, soundUri),
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        ).distinct()
 
+        for (uri in candidates) {
+            if (tryStartPlayer(uri)) return
+        }
+    }
+
+    private fun tryStartPlayer(uri: Uri): Boolean {
+        return try {
             mediaPlayer?.release()
-            mediaPlayer = MediaPlayer().apply {
-                setDataSource(applicationContext, alarmUri)
+            val player = MediaPlayer().apply {
+                setDataSource(applicationContext, uri)
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build()
                 )
                 isLooping = true
                 prepare()
                 start()
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+            mediaPlayer = player
+            true
+        } catch (_: Throwable) {
+            runCatching { mediaPlayer?.release() }
+            mediaPlayer = null
+            false
         }
     }
 
@@ -187,7 +226,7 @@ class AlarmSoundService : Service() {
         }
     }
 
-    private fun stopAlarm() {
+    private fun stopAlarm(notificationId: Int = activeNotificationId) {
         runCatching {
             vibrator?.cancel()
             vibrator = null
@@ -198,16 +237,21 @@ class AlarmSoundService : Service() {
             mediaPlayer = null
         }
         runCatching {
-            wakeLock?.release()
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
             wakeLock = null
         }
         runCatching {
             stopForeground(STOP_FOREGROUND_REMOVE)
         }
+        runCatching {
+            NotificationManagerCompat.from(this).cancel(notificationId)
+        }
     }
 
     override fun onDestroy() {
-        stopAlarm()
+        stopAlarm(activeNotificationId)
         super.onDestroy()
     }
 
@@ -220,5 +264,9 @@ class AlarmSoundService : Service() {
         const val EXTRA_UNIQUE_TAG = "extra_unique_tag"
         const val EXTRA_HOUR = "extra_hour"
         const val EXTRA_MINUTE = "extra_minute"
+        const val EXTRA_SECOND = "extra_second"
+        const val EXTRA_SOUND_KEY = "extra_sound_key"
+        const val EXTRA_SOUND_URI = "extra_sound_uri"
+        const val EXTRA_TARGET_TYPE = "extra_target_type"
     }
 }

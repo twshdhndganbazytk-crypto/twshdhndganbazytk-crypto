@@ -204,6 +204,12 @@ interface ReminderDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(reminder: ReminderEntity): Long
 
+    @Query("UPDATE reminders SET workRequestUuid = :workToken WHERE id = :id")
+    suspend fun updateWorkToken(id: Long, workToken: String)
+
+    @Query("UPDATE reminders SET isEnabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: Long, enabled: Boolean)
+
     @Query("DELETE FROM reminders WHERE targetType = :type AND targetId = :targetId")
     suspend fun deleteForTarget(type: String, targetId: Long)
 

@@ -10,6 +10,7 @@ import com.example.domain.assistant.action.ActionCardPayloadCodec
 import com.example.domain.assistant.action.AssistantModule
 import com.example.domain.assistant.action.PersianNumberAndDateParser
 import com.example.notifications.ReminderScheduler
+import com.example.notifications.Tak1AlarmCoordinator
 import com.example.utilities.JalaliCalendar
 import com.example.utilities.PersianTextUtils
 import org.json.JSONArray
@@ -18,7 +19,8 @@ import kotlin.math.roundToInt
 
 class GoalManagementEngine(
     private val repository: PlannerRepository,
-    private val reminderScheduler: ReminderScheduler? = null
+    private val reminderScheduler: ReminderScheduler? = null,
+    private val alarmCoordinator: Tak1AlarmCoordinator? = null
 ) {
 
     sealed class GoalLookupResult {
@@ -92,9 +94,22 @@ class GoalManagementEngine(
 
         val wantsReminder = params?.optBoolean("reminder", false) == true ||
             normalized.contains("یادآور") || normalized.contains("آلارم") || normalized.contains("زنگ")
-        val parsedTime = extractOptionalTime(normalized)
+        val parsedTimeExpr = PersianNumberAndDateParser.parseTimeExpression(normalized)
+        if (parsedTimeExpr?.isInvalidOver24 == true) {
+            return ToolExecutionResult(
+                executed = false,
+                actionTag = null,
+                summaryText = "ساعت واردشده در قالب ۲۴ ساعته نامعتبر است (بازه مجاز ۰۰:۰۰ تا ۲۳:۵۹)."
+            )
+        }
+        val parsedTime = if (parsedTimeExpr?.hour != null) {
+            parsedTimeExpr.hour to (parsedTimeExpr.minute ?: 0)
+        } else {
+            extractOptionalTime(normalized)
+        }
         val remHour = parsedTime?.first ?: 9
         val remMin = parsedTime?.second ?: 0
+        val remSec = parsedTimeExpr?.second ?: 0
 
         val id = repository.saveGoal(
             GoalEntity(
@@ -109,6 +124,9 @@ class GoalManagementEngine(
                 reminderEnabled = wantsReminder,
                 reminderHour = remHour,
                 reminderMinute = remMin,
+                reminderSecond = remSec,
+                reminderEpochDay = if (wantsReminder) today else null,
+                reminderRepeatingDaily = true,
                 targetAmount = targetAmount,
                 currentAmount = currentAmount,
                 amountUnit = amountUnit
@@ -118,27 +136,33 @@ class GoalManagementEngine(
             ?: return ToolExecutionResult(false, null, "ذخیره هدف در پایگاه‌داده تأیید نشد.")
 
         if (wantsReminder) {
-            repository.replaceReminderForTarget(
-                ReminderEntity(
-                    targetType = "GOAL",
-                    targetId = verified.id,
-                    title = "یادآور هدف: ${verified.title}",
+            if (alarmCoordinator != null) {
+                alarmCoordinator.scheduleGoalReminder(verified)
+            } else {
+                repository.replaceReminderForTarget(
+                    ReminderEntity(
+                        targetType = "GOAL",
+                        targetId = verified.id,
+                        title = verified.title,
+                        message = "زمان پیگیری هدف «${verified.title}» فرا رسید.",
+                        hour = remHour,
+                        minute = remMin,
+                        second = remSec,
+                        epochDay = today,
+                        isRepeatingDaily = true,
+                        isEnabled = true
+                    )
+                )
+                reminderScheduler?.scheduleDailyReminder(
+                    uniqueTag = "goal_${verified.id}",
+                    notificationId = (10_000 + verified.id).toInt(),
+                    title = verified.title,
                     message = "زمان پیگیری هدف «${verified.title}» فرا رسید.",
                     hour = remHour,
                     minute = remMin,
-                    epochDay = today,
-                    isRepeatingDaily = true,
-                    isEnabled = true
+                    second = remSec
                 )
-            )
-            reminderScheduler?.scheduleDailyReminder(
-                uniqueTag = "goal_${verified.id}",
-                notificationId = (10_000 + verified.id).toInt(),
-                title = "یادآور هدف: ${verified.title}",
-                message = "زمان پیگیری هدف «${verified.title}» فرا رسید.",
-                hour = remHour,
-                minute = remMin
-            )
+            }
         }
 
         val endLabel = JalaliCalendar.epochDayToJalali(endDay).formatShort(true)
@@ -456,6 +480,12 @@ class GoalManagementEngine(
                 )
                 val verified = repository.getGoalById(target.id)
                     ?: return ToolExecutionResult(false, null, "تکمیل هدف در پایگاه‌داده تأیید نشد.")
+                if (alarmCoordinator != null) {
+                    alarmCoordinator.cancelForTarget(Tak1AlarmCoordinator.TARGET_GOAL, verified.id)
+                } else {
+                    reminderScheduler?.cancelReminder("goal_${verified.id}")
+                    repository.removeReminderForTarget("GOAL", verified.id)
+                }
                 ToolExecutionResult(
                     executed = true,
                     actionTag = "GOAL_COMPLETED",
@@ -713,6 +743,12 @@ class GoalManagementEngine(
                 actionTag = null,
                 summaryText = "این هدف دیگر در برنامه وجود ندارد."
             )
+        if (alarmCoordinator != null) {
+            alarmCoordinator.cancelForTarget(Tak1AlarmCoordinator.TARGET_GOAL, goalId)
+        } else {
+            reminderScheduler?.cancelReminder("goal_$goalId")
+            repository.removeReminderForTarget("GOAL", goalId)
+        }
         repository.deleteGoal(goalId)
         if (repository.getGoalById(goalId) != null) {
             return ToolExecutionResult(false, null, "حذف هدف در پایگاه‌داده تأیید نشد.")

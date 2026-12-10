@@ -337,7 +337,9 @@ fun PlanYarApp(
                     existingGoal = existing,
                     categories = state.categories,
                     usePersianDigits = state.preferences.usePersianDigits,
-                    onSave = { id, title, desc, catId, startDay, endDay, status, progress, prio, remOn, remH, remM, targetAmt, currentAmt, unit ->
+                    defaultAlarmSoundKey = state.preferences.defaultAlarmSoundKey,
+                    defaultAlarmSoundUri = state.preferences.defaultAlarmSoundUri,
+                    onSave = { id, title, desc, catId, startDay, endDay, status, progress, prio, remOn, remH, remM, remS, remEpochDay, remDaily, soundKey, soundUri, targetAmt, currentAmt, unit ->
                         viewModel.saveGoal(
                             goalId = id,
                             title = title,
@@ -351,6 +353,11 @@ fun PlanYarApp(
                             reminderEnabled = remOn,
                             reminderHour = remH,
                             reminderMinute = remM,
+                            reminderSecond = remS,
+                            reminderEpochDay = remEpochDay,
+                            reminderRepeatingDaily = remDaily,
+                            alarmSoundKey = soundKey,
+                            alarmSoundUri = soundUri,
                             targetAmount = targetAmt,
                             currentAmount = currentAmt,
                             amountUnit = unit,
@@ -397,7 +404,9 @@ fun PlanYarApp(
                     existingHabit = existing,
                     categories = state.categories,
                     usePersianDigits = state.preferences.usePersianDigits,
-                    onSave = { id, title, desc, catId, freq, daysPerWeek, startDay, status, remOn, remH, remM ->
+                    defaultAlarmSoundKey = state.preferences.defaultAlarmSoundKey,
+                    defaultAlarmSoundUri = state.preferences.defaultAlarmSoundUri,
+                    onSave = { id, title, desc, catId, freq, daysPerWeek, startDay, status, remOn, remH, remM, remS, soundKey, soundUri ->
                         viewModel.saveHabit(
                             habitId = id,
                             title = title,
@@ -410,6 +419,9 @@ fun PlanYarApp(
                             reminderEnabled = remOn,
                             reminderHour = remH,
                             reminderMinute = remM,
+                            reminderSecond = remS,
+                            alarmSoundKey = soundKey,
+                            alarmSoundUri = soundUri,
                             onSaved = { navController.popBackStack() }
                         )
                     },
@@ -435,7 +447,9 @@ fun PlanYarApp(
                     categories = state.categories,
                     goals = state.goals,
                     usePersianDigits = state.preferences.usePersianDigits,
-                    onSave = { id, title, desc, catId, goalId, day, startMin, dur, prio, remOn, remH, remM ->
+                    defaultAlarmSoundKey = state.preferences.defaultAlarmSoundKey,
+                    defaultAlarmSoundUri = state.preferences.defaultAlarmSoundUri,
+                    onSave = { id, title, desc, catId, goalId, day, startMin, dur, prio, remOn, remH, remM, remS, remEpochDay, soundKey, soundUri ->
                         viewModel.saveActivity(
                             activityId = id,
                             title = title,
@@ -449,6 +463,10 @@ fun PlanYarApp(
                             reminderEnabled = remOn,
                             reminderHour = remH,
                             reminderMinute = remM,
+                            reminderSecond = remS,
+                            reminderEpochDay = remEpochDay,
+                            alarmSoundKey = soundKey,
+                            alarmSoundUri = soundUri,
                             onSaved = {
                                 pendingGoalIdForActivity = null
                                 navController.popBackStack()
@@ -466,8 +484,19 @@ fun PlanYarApp(
                 RoutinesScreen(
                     state = state,
                     onBack = { navController.popBackStack() },
-                    onSaveRoutine = { rId, title, desc, h, m, rem, steps ->
-                        viewModel.saveRoutine(rId, title, desc, h, m, rem, steps) {}
+                    onSaveRoutine = { rId, title, desc, h, m, s, rem, soundKey, soundUri, steps ->
+                        viewModel.saveRoutine(
+                            routineId = rId,
+                            title = title,
+                            description = desc,
+                            executionHour = h,
+                            executionMinute = m,
+                            reminderEnabled = rem,
+                            steps = steps,
+                            executionSecond = s,
+                            alarmSoundKey = soundKey,
+                            alarmSoundUri = soundUri
+                        ) {}
                     },
                     onAddStep = { rId, sTitle, dur, idx -> viewModel.addStepToRoutine(rId, sTitle, dur, idx) },
                     onDeleteStep = { sId -> viewModel.deleteRoutineStep(sId) },
@@ -622,6 +651,12 @@ fun PlanYarApp(
                     onOpenThemeCustomization = { navController.navigate(Routes.THEME_CUSTOMIZATION) },
                     onOpenSupport = { navController.navigate(Routes.SUPPORT) },
                     onTestNotification = { viewModel.sendTestNotification() },
+                    onSaveDailySummaryReminder = { enabled, hour, minute, second, soundKey, soundUri ->
+                        viewModel.setDailySummaryReminder(enabled, hour, minute, second, soundKey, soundUri)
+                    },
+                    onSetDefaultAlarmSound = { soundKey, soundUri ->
+                        viewModel.setDefaultAlarmSound(soundKey, soundUri)
+                    },
                     onBack = { navController.popBackStack() }
                 )
             }

@@ -4,14 +4,17 @@ import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.IdempotencyRecordEntity
 import com.example.data.local.entity.ReminderEntity
 import com.example.data.repository.PlannerRepository
+import com.example.domain.assistant.action.PersianNumberAndDateParser
 import com.example.notifications.ReminderScheduler
+import com.example.notifications.Tak1AlarmCoordinator
 import com.example.utilities.JalaliCalendar
 import com.example.utilities.PersianTextUtils
 import org.json.JSONObject
 
 class HabitEngine(
     private val repository: PlannerRepository,
-    private val reminderScheduler: ReminderScheduler? = null
+    private val reminderScheduler: ReminderScheduler? = null,
+    private val alarmCoordinator: Tak1AlarmCoordinator? = null
 ) {
 
     suspend fun createHabit(
@@ -56,12 +59,21 @@ class HabitEngine(
             else -> 7
         }
 
-        val parsedTime = extractOptionalTime(normalized)
+        val parsedTimeExpr = PersianNumberAndDateParser.parseTimeExpression(normalized)
+        if (parsedTimeExpr?.isInvalidOver24 == true) {
+            return ToolExecutionResult(
+                executed = false,
+                actionTag = null,
+                summaryText = "ساعت واردشده در قالب ۲۴ ساعته نامعتبر است (بازه مجاز ۰۰:۰۰ تا ۲۳:۵۹)."
+            )
+        }
+        val parsedTime = if (parsedTimeExpr?.hour != null) (parsedTimeExpr.hour to (parsedTimeExpr.minute ?: 0)) else extractOptionalTime(normalized)
         val wantsReminder = params?.optBoolean("reminder", false) == true ||
             parsedTime != null ||
             normalized.contains("یادآور") || normalized.contains("آلارم") || normalized.contains("زنگ")
         val remHour = parsedTime?.first ?: 8
         val remMin = parsedTime?.second ?: 30
+        val remSec = parsedTimeExpr?.second ?: 0
 
         val id = repository.saveHabit(
             HabitEntity(
@@ -72,34 +84,41 @@ class HabitEngine(
                 status = "ACTIVE",
                 reminderEnabled = wantsReminder,
                 reminderHour = remHour,
-                reminderMinute = remMin
+                reminderMinute = remMin,
+                reminderSecond = remSec
             )
         )
         val verified = repository.getHabitById(id)
             ?: return ToolExecutionResult(false, null, "ذخیره عادت در پایگاه‌داده تأیید نشد.")
 
         if (wantsReminder) {
-            repository.replaceReminderForTarget(
-                ReminderEntity(
-                    targetType = "HABIT",
-                    targetId = verified.id,
-                    title = "یادآور عادت: ${verified.title}",
+            if (alarmCoordinator != null) {
+                alarmCoordinator.scheduleHabitReminder(verified)
+            } else {
+                repository.replaceReminderForTarget(
+                    ReminderEntity(
+                        targetType = "HABIT",
+                        targetId = verified.id,
+                        title = verified.title,
+                        message = "زمان انجام عادت «${verified.title}» است!",
+                        hour = remHour,
+                        minute = remMin,
+                        second = remSec,
+                        epochDay = today,
+                        isRepeatingDaily = true,
+                        isEnabled = true
+                    )
+                )
+                reminderScheduler?.scheduleDailyReminder(
+                    uniqueTag = "habit_${verified.id}",
+                    notificationId = (20_000 + verified.id).toInt(),
+                    title = verified.title,
                     message = "زمان انجام عادت «${verified.title}» است!",
                     hour = remHour,
                     minute = remMin,
-                    epochDay = today,
-                    isRepeatingDaily = true,
-                    isEnabled = true
+                    second = remSec
                 )
-            )
-            reminderScheduler?.scheduleDailyReminder(
-                uniqueTag = "habit_${verified.id}",
-                notificationId = (20_000 + verified.id).toInt(),
-                title = "یادآور عادت: ${verified.title}",
-                message = "زمان انجام عادت «${verified.title}» است!",
-                hour = remHour,
-                minute = remMin
-            )
+            }
         }
 
         val freqLabel = when (freq) {
@@ -107,7 +126,7 @@ class HabitEngine(
             "WEEKLY" -> "هفتگی (${PersianTextUtils.formatInt(targetDays)} روز در هفته)"
             else -> "روزانه"
         }
-        val reminderDesc = if (wantsReminder) " • یادآور روزانه ساعت ${PersianTextUtils.formatTime(remHour, remMin, true)}" else ""
+        val reminderDesc = if (wantsReminder) " • یادآور روزانه ساعت ${PersianTextUtils.formatSmartExactTime(remHour, remMin, remSec, true)}" else ""
         val summary = "عادت $freqLabel **«${verified.title}»** در پایگاه‌داده ثبت و تأیید شد$reminderDesc (شناسه ${PersianTextUtils.formatInt(verified.id.toInt())})."
 
         reminderScheduler?.sendRegistrationNotification(
@@ -220,6 +239,12 @@ class HabitEngine(
                 actionTag = null,
                 summaryText = "این عادت دیگر وجود ندارد."
             )
+        if (alarmCoordinator != null) {
+            alarmCoordinator.cancelForTarget(Tak1AlarmCoordinator.TARGET_HABIT, habitId)
+        } else {
+            reminderScheduler?.cancelReminder("habit_$habitId")
+            repository.removeReminderForTarget("HABIT", habitId)
+        }
         repository.deleteHabit(habitId)
         if (repository.getHabitById(habitId) != null) {
             return ToolExecutionResult(false, null, "حذف عادت در پایگاه‌داده تأیید نشد.")

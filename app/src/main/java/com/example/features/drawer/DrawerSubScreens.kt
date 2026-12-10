@@ -32,10 +32,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SupportAgent
@@ -46,6 +48,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,12 +73,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
+import com.example.components.AlarmSoundPickerDialog
 import com.example.components.ConfirmDeleteDialog
 import com.example.components.FormOutlinedInput
 import com.example.components.GradientAddFab
+import com.example.components.PersianExactTimePickerDialog
 import com.example.components.SubScreenTopBar
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.preferences.UserPreferences
+import com.example.notifications.AlarmPermissionHelper
+import com.example.notifications.AlarmSoundCatalog
 import com.example.notifications.NotificationHelper
 import com.example.notifications.ReminderScheduler
 import com.example.ui.theme.AccentThemePreset
@@ -114,6 +122,8 @@ fun SettingsScreen(
     onOpenThemeCustomization: () -> Unit = {},
     onOpenSupport: () -> Unit = {},
     onTestNotification: () -> Unit = {},
+    onSaveDailySummaryReminder: (enabled: Boolean, hour: Int, minute: Int, second: Int, soundKey: String, soundUri: String?) -> Unit = { _, _, _, _, _, _ -> },
+    onSetDefaultAlarmSound: (soundKey: String, soundUri: String?) -> Unit = { _, _ -> },
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -123,18 +133,21 @@ fun SettingsScreen(
     val activeAccent = AccentThemePreset.fromKey(preferences.accentThemeKey)
     val cardBorderColor = if (isDark) Color(0xFF252A40) else DarkDivider
 
-    var hasNotifPerm by remember {
-        mutableStateOf(NotificationHelper.hasNotificationPermission(context))
+    var permStatus by remember {
+        mutableStateOf(AlarmPermissionHelper.inspect(context))
     }
-    var canExactAlarm by remember {
-        mutableStateOf(ReminderScheduler(context).canScheduleExactAlarms())
-    }
+    val hasNotifPerm = permStatus.notificationsAllowed
+    val canExactAlarm = permStatus.exactAlarmAllowed
+    val batteryIgnored = permStatus.batteryOptimizationIgnored
     var permissionMessage by remember { mutableStateOf<String?>(null) }
+    var showDailyTimeDialog by remember { mutableStateOf(false) }
+    var showDailySoundDialog by remember { mutableStateOf(false) }
+    var showDefaultSoundDialog by remember { mutableStateOf(false) }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        hasNotifPerm = granted
+        permStatus = AlarmPermissionHelper.inspect(context)
         permissionMessage = if (granted) {
             "مجوز اعلان‌ها با موفقیت فعال شد."
         } else {
@@ -145,8 +158,7 @@ fun SettingsScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                hasNotifPerm = NotificationHelper.hasNotificationPermission(context)
-                canExactAlarm = ReminderScheduler(context).canScheduleExactAlarms()
+                permStatus = AlarmPermissionHelper.inspect(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -439,6 +451,40 @@ fun SettingsScreen(
                                 }
                             }
 
+                            Surface(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(AlarmPermissionHelper.createBatteryOptimizationSettingsIntent(context))
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = DarkSurfaceElevated,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_battery_permission_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.BatteryChargingFull,
+                                        contentDescription = null,
+                                        tint = if (batteryIgnored) SuccessGreen else WarningOrange,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("بهینه‌سازی باتری پس‌زمینه", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                                        Text(
+                                            text = if (batteryIgnored) "بهینه‌سازی محدودیت ندارد ✓" else "توصیه می‌شود برنامه از بهینه‌سازی باتری مستثنا شود",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (batteryIgnored) SuccessGreen else WarningOrange
+                                        )
+                                    }
+                                }
+                            }
+
                             permissionMessage?.let { msg ->
                                 Text(msg, style = MaterialTheme.typography.bodySmall, color = activeAccent.primary)
                             }
@@ -462,8 +508,211 @@ fun SettingsScreen(
                         }
                     }
                 }
+
+                item {
+                    val cardBg = if (isDark) Color(0xFF121728) else DarkSurface
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = cardBg,
+                        border = BorderStroke(1.dp, cardBorderColor),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_daily_alarm_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "زنگ مرور برنامه روزانه",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "ساعت ${PersianTextUtils.formatTimeWithSeconds(preferences.dailySummaryHour, preferences.dailySummaryMinute, preferences.dailySummarySecond, preferences.usePersianDigits)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = activeAccent.primary
+                                    )
+                                }
+                                Switch(
+                                    checked = preferences.dailySummaryEnabled,
+                                    onCheckedChange = { enabled ->
+                                        onSaveDailySummaryReminder(
+                                            enabled,
+                                            preferences.dailySummaryHour,
+                                            preferences.dailySummaryMinute,
+                                            preferences.dailySummarySecond,
+                                            preferences.dailySummarySoundKey,
+                                            preferences.dailySummarySoundUri
+                                        )
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = activeAccent.primary,
+                                        checkedTrackColor = LocalAccentTheme.current.pillBg
+                                    ),
+                                    modifier = Modifier.testTag("settings_daily_summary_switch")
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    onClick = { showDailyTimeDialog = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = DarkSurfaceElevated,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_daily_summary_time_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Alarm, contentDescription = null, tint = activeAccent.primary, modifier = Modifier.size(18.dp))
+                                        Column {
+                                            Text("تنظیم ساعت دقیق", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                                            Text(
+                                                text = PersianTextUtils.formatTimeWithSeconds(
+                                                    preferences.dailySummaryHour,
+                                                    preferences.dailySummaryMinute,
+                                                    preferences.dailySummarySecond,
+                                                    preferences.usePersianDigits
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = activeAccent.primary
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Surface(
+                                    onClick = { showDailySoundDialog = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = DarkSurfaceElevated,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_daily_summary_sound_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(Icons.Filled.MusicNote, contentDescription = null, tint = activeAccent.primary, modifier = Modifier.size(18.dp))
+                                        Column {
+                                            Text("صدای زنگ مرور", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                                            Text(
+                                                text = AlarmSoundCatalog.resolveLabel(
+                                                    context,
+                                                    preferences.dailySummarySoundKey,
+                                                    preferences.dailySummarySoundUri
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                onClick = { showDefaultSoundDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                color = DarkSurfaceElevated,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_default_sound_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Filled.MusicNote, contentDescription = null, tint = Tak1GoldAccent, modifier = Modifier.size(18.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("نوای پیش‌فرض یادآورهای جدید", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                                        Text(
+                                            text = AlarmSoundCatalog.resolveLabel(
+                                                context,
+                                                preferences.defaultAlarmSoundKey,
+                                                preferences.defaultAlarmSoundUri
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                    Text("تغییر", style = MaterialTheme.typography.labelSmall, color = activeAccent.primary)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    if (showDailyTimeDialog) {
+        PersianExactTimePickerDialog(
+            initialHour = preferences.dailySummaryHour,
+            initialMinute = preferences.dailySummaryMinute,
+            initialSecond = preferences.dailySummarySecond,
+            showSeconds = true,
+            usePersianDigits = preferences.usePersianDigits,
+            onExactTimeSelected = { h, m, s, _ ->
+                onSaveDailySummaryReminder(
+                    true,
+                    h,
+                    m,
+                    s,
+                    preferences.dailySummarySoundKey,
+                    preferences.dailySummarySoundUri
+                )
+                showDailyTimeDialog = false
+            },
+            onDismiss = { showDailyTimeDialog = false }
+        )
+    }
+
+    if (showDailySoundDialog) {
+        AlarmSoundPickerDialog(
+            selectedSoundKey = preferences.dailySummarySoundKey,
+            selectedSoundUri = preferences.dailySummarySoundUri,
+            onSoundSelected = { key, uri ->
+                onSaveDailySummaryReminder(
+                    preferences.dailySummaryEnabled,
+                    preferences.dailySummaryHour,
+                    preferences.dailySummaryMinute,
+                    preferences.dailySummarySecond,
+                    key,
+                    uri
+                )
+                showDailySoundDialog = false
+            },
+            onDismiss = { showDailySoundDialog = false }
+        )
+    }
+
+    if (showDefaultSoundDialog) {
+        AlarmSoundPickerDialog(
+            selectedSoundKey = preferences.defaultAlarmSoundKey,
+            selectedSoundUri = preferences.defaultAlarmSoundUri,
+            onSoundSelected = { key, uri ->
+                onSetDefaultAlarmSound(key, uri)
+                showDefaultSoundDialog = false
+            },
+            onDismiss = { showDefaultSoundDialog = false }
+        )
     }
 }
 

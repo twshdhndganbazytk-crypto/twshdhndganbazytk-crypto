@@ -53,6 +53,7 @@ import com.example.domain.support.SupabaseSupportGateway
 import com.example.domain.support.SupportMessagingGateway
 import com.example.notifications.NotificationHelper
 import com.example.notifications.ReminderScheduler
+import com.example.notifications.Tak1AlarmCoordinator
 import com.example.utilities.NetworkAvailabilityMonitor
 import com.example.utilities.ServiceAvailabilityProvider
 import kotlinx.coroutines.CoroutineScope
@@ -73,6 +74,14 @@ class PlanYarApplication : Application() {
     }
     val preferencesRepository: UserPreferencesRepository by lazy { UserPreferencesRepository(this) }
     val reminderScheduler: ReminderScheduler by lazy { ReminderScheduler(this) }
+    val alarmCoordinator: Tak1AlarmCoordinator by lazy {
+        Tak1AlarmCoordinator(
+            context = this,
+            repository = repository,
+            scheduler = reminderScheduler,
+            prefsRepository = preferencesRepository
+        )
+    }
     val networkMonitor: NetworkAvailabilityMonitor by lazy { NetworkAvailabilityMonitor(this) }
     val offlineAssistantEngine: OfflineAssistantEngine by lazy { OfflineAssistantEngine(repository, reminderScheduler) }
 
@@ -135,7 +144,7 @@ class PlanYarApplication : Application() {
     }
 
     val toolRouter: ToolRouter by lazy {
-        ToolRouter(repository, reminderScheduler)
+        ToolRouter(repository, reminderScheduler, alarmCoordinator)
     }
 
     val localAiProvider: LocalLiteRtAiProvider by lazy {
@@ -180,9 +189,9 @@ class PlanYarApplication : Application() {
     }
     val intentDetectionEngine: IntentDetectionEngine by lazy { IntentDetectionEngine(aiProvider) }
     val planningEngine: PlanningEngine by lazy { PlanningEngine(repository) }
-    val taskManagementEngine: TaskManagementEngine by lazy { TaskManagementEngine(repository, reminderScheduler) }
-    val habitEngine: HabitEngine by lazy { HabitEngine(repository, reminderScheduler) }
-    val goalManagementEngine: GoalManagementEngine by lazy { GoalManagementEngine(repository, reminderScheduler) }
+    val taskManagementEngine: TaskManagementEngine by lazy { TaskManagementEngine(repository, reminderScheduler, alarmCoordinator) }
+    val habitEngine: HabitEngine by lazy { HabitEngine(repository, reminderScheduler, alarmCoordinator) }
+    val goalManagementEngine: GoalManagementEngine by lazy { GoalManagementEngine(repository, reminderScheduler, alarmCoordinator) }
     val dailyReviewEngine: DailyReviewEngine by lazy { DailyReviewEngine(repository) }
     val weeklyReviewEngine: WeeklyReviewEngine by lazy { WeeklyReviewEngine(repository) }
     val recommendationEngine: RecommendationEngine by lazy { RecommendationEngine(repository) }
@@ -215,7 +224,8 @@ class PlanYarApplication : Application() {
             repository = repository,
             preferencesRepository = preferencesRepository,
             appContext = this,
-            reminderScheduler = reminderScheduler
+            reminderScheduler = reminderScheduler,
+            alarmCoordinator = alarmCoordinator
         )
     }
 

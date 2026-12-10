@@ -188,11 +188,11 @@ object JalaliCalendar {
         return "$weekday، $jalali"
     }
 
-    fun millisAtDateAndTime(epochDay: Long, hour: Int, minute: Int): Long {
+    fun millisAtDateAndTime(epochDay: Long, hour: Int, minute: Int, second: Int = 0): Long {
         val cal = epochDayToCalendar(epochDay)
-        cal.set(Calendar.HOUR_OF_DAY, hour)
-        cal.set(Calendar.MINUTE, minute)
-        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
+        cal.set(Calendar.MINUTE, minute.coerceIn(0, 59))
+        cal.set(Calendar.SECOND, second.coerceIn(0, 59))
         cal.set(Calendar.MILLISECOND, 0)
         return cal.timeInMillis
     }

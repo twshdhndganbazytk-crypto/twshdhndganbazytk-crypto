@@ -31,6 +31,11 @@ data class GoalEntity(
     val reminderEnabled: Boolean = false,
     val reminderHour: Int = 9,
     val reminderMinute: Int = 0,
+    val reminderSecond: Int = 0,
+    val reminderEpochDay: Long? = null,
+    val reminderRepeatingDaily: Boolean = true,
+    val alarmSoundKey: String = "DEFAULT_ALARM",
+    val alarmSoundUri: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val completedAt: Long? = null,
     val targetAmount: Double? = null,
@@ -56,6 +61,9 @@ data class HabitEntity(
     val reminderEnabled: Boolean = false,
     val reminderHour: Int = 8,
     val reminderMinute: Int = 30,
+    val reminderSecond: Int = 0,
+    val alarmSoundKey: String = "DEFAULT_ALARM",
+    val alarmSoundUri: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -98,6 +106,10 @@ data class ActivityTaskEntity(
     val reminderEnabled: Boolean = false,
     val reminderHour: Int = 9,
     val reminderMinute: Int = 0,
+    val reminderSecond: Int = 0,
+    val reminderEpochDay: Long? = null,
+    val alarmSoundKey: String = "DEFAULT_ALARM",
+    val alarmSoundUri: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val completedAt: Long? = null
 )
@@ -109,8 +121,11 @@ data class RoutineEntity(
     val description: String = "",
     val executionHour: Int = 7,
     val executionMinute: Int = 30,
+    val executionSecond: Int = 0,
     val isActive: Boolean = true,
     val reminderEnabled: Boolean = false,
+    val alarmSoundKey: String = "DEFAULT_ALARM",
+    val alarmSoundUri: String? = null,
     val lastCompletedEpochDay: Long? = null,
     val completionCount: Int = 0,
     val createdAt: Long = System.currentTimeMillis()
@@ -151,6 +166,8 @@ data class ReminderEntity(
     val isRepeatingDaily: Boolean = false,
     val isEnabled: Boolean = true,
     val workRequestUuid: String? = null,
+    val alarmSoundKey: String = "DEFAULT_ALARM",
+    val alarmSoundUri: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 

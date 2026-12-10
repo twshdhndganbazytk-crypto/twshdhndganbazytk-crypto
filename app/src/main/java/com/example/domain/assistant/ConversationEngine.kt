@@ -11,6 +11,8 @@ import com.example.domain.assistant.action.LiteRtToolInvocationResult
 import com.example.domain.assistant.action.Tak1ActionEngine
 import com.example.domain.assistant.action.Tak1LiteRtToolBridge
 import com.example.notifications.ReminderScheduler
+import com.example.notifications.Tak1AlarmCoordinator
+import com.example.utilities.JalaliCalendar
 import com.example.utilities.PersianTextUtils
 import com.example.utilities.ServiceAvailabilityProvider
 import kotlinx.coroutines.CancellationException
@@ -37,7 +39,8 @@ class ConversationEngine(
     preferencesRepository: UserPreferencesRepository? = null,
     appContext: Context? = null,
     tak1ActionEngine: Tak1ActionEngine? = null,
-    reminderScheduler: ReminderScheduler? = null
+    reminderScheduler: ReminderScheduler? = null,
+    alarmCoordinator: Tak1AlarmCoordinator? = null
 ) {
     private val resolvedActionEngine: Tak1ActionEngine? = tak1ActionEngine ?: repository?.let { repo ->
         Tak1ActionEngine(
@@ -53,7 +56,8 @@ class ConversationEngine(
             toolRouter = toolRouter,
             preferencesRepository = preferencesRepository,
             appContext = appContext,
-            reminderScheduler = reminderScheduler
+            reminderScheduler = reminderScheduler,
+            alarmCoordinator = alarmCoordinator
         )
     }
 
@@ -371,6 +375,26 @@ class ConversationEngine(
                     "DELETE_REMINDER",
                     mapOf("reminder_id" to reminderId, "confirmed" to true)
                 ) ?: ToolExecutionResult(false, null, "سرویس مدیریت یادآورها در دسترس نیست.")
+            }
+            "CREATE_REMINDER_NEXT_DAY" -> {
+                val json = pendingMsg.pendingActionPayload?.let { runCatching { JSONObject(it) }.getOrNull() }
+                if (json == null || toolRouter == null) {
+                    ToolExecutionResult(false, null, "سرویس زمان‌بندی یادآور در دسترس نیست.")
+                } else {
+                    val today = JalaliCalendar.todayEpochDay()
+                    val targetDay = json.optLong("epochDay", today + 1L)
+                    toolRouter.executeAction(
+                        "CREATE_REMINDER",
+                        mapOf(
+                            "title" to json.optString("title", "یادآور شخصی"),
+                            "hour" to json.optInt("hour", 0),
+                            "minute" to json.optInt("minute", 30),
+                            "second" to json.optInt("second", 0),
+                            "days_offset" to (targetDay - today).toInt().coerceAtLeast(1),
+                            "is_daily" to false
+                        )
+                    )
+                }
             }
             "RESCHEDULE_PLAN" -> planningEngine.confirmReschedulePlan(pendingMsg.pendingActionPayload)
             "APPLY_STRUCTURED_PLAN" -> planningEngine.applyStructuredPlan(pendingMsg.pendingActionPayload, confirmKey)

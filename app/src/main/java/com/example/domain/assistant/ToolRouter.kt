@@ -8,7 +8,10 @@ import com.example.data.repository.PlannerRepository
 import com.example.domain.assistant.action.ActionCardPayloadCodec
 import com.example.domain.assistant.action.AssistantModule
 import com.example.domain.assistant.action.PersianNumberAndDateParser
+import com.example.notifications.AlarmPermissionStatus
+import com.example.notifications.AlarmSoundOption
 import com.example.notifications.ReminderScheduler
+import com.example.notifications.Tak1AlarmCoordinator
 import com.example.utilities.JalaliCalendar
 import com.example.utilities.PersianTextUtils
 import org.json.JSONObject
@@ -20,7 +23,8 @@ data class ParsedToolCall(
 
 class ToolRouter(
     private val repository: PlannerRepository,
-    private val reminderScheduler: ReminderScheduler? = null
+    private val reminderScheduler: ReminderScheduler? = null,
+    private val alarmCoordinator: Tak1AlarmCoordinator? = null
 ) {
 
     fun parseToolCallFromJson(raw: String): ParsedToolCall? {
@@ -56,9 +60,9 @@ class ToolRouter(
                 "DELETE_REMINDER" -> handleDeleteReminder(arguments)
                 "LIST_REMINDERS" -> handleListReminders()
                 "CREATE_GOAL" -> handleCreateGoal(arguments, today)
-                "LIST_GOALS" -> GoalManagementEngine(repository).listGoals(JSONObject(arguments))
-                "UPDATE_GOAL" -> GoalManagementEngine(repository).updateGoal(JSONObject(arguments), arguments["title"]?.toString().orEmpty())
-                "UPDATE_GOAL_PROGRESS" -> GoalManagementEngine(repository).updateGoalProgress(JSONObject(arguments), arguments["title"]?.toString().orEmpty())
+                "LIST_GOALS" -> GoalManagementEngine(repository, reminderScheduler, alarmCoordinator).listGoals(JSONObject(arguments))
+                "UPDATE_GOAL" -> GoalManagementEngine(repository, reminderScheduler, alarmCoordinator).updateGoal(JSONObject(arguments), arguments["title"]?.toString().orEmpty())
+                "UPDATE_GOAL_PROGRESS" -> GoalManagementEngine(repository, reminderScheduler, alarmCoordinator).updateGoalProgress(JSONObject(arguments), arguments["title"]?.toString().orEmpty())
                 "SPLIT_GOAL" -> handleSplitGoal(arguments, today)
                 "CREATE_TASK", "CREATE_ACTIVITY" -> handleCreateTask(arguments, today)
                 "COMPLETE_TASK" -> handleCompleteTask(arguments)
@@ -85,17 +89,60 @@ class ToolRouter(
         arguments: Map<String, Any?>,
         today: Long
     ): ToolExecutionResult {
-        val title = arguments["title"]?.toString()?.trim()?.takeIf { it.isNotBlank() }
-        if (title == null) {
+        val isInvalid24h = arguments["is_invalid_24h"]?.toString()?.toBooleanStrictOrNull() == true
+        if (isInvalid24h) {
+            val suggestedHour = arguments["suggested_hour"]?.toString()?.toIntOrNull()
+            val suggestedMinute = arguments["suggested_minute"]?.toString()?.toIntOrNull()
+            val suggestedSecond = arguments["suggested_second"]?.toString()?.toIntOrNull() ?: 0
+            val baseOffset = (arguments["days_offset"]?.toString()?.toIntOrNull()
+                ?: arguments["daysFromNow"]?.toString()?.toIntOrNull()
+                ?: 0).coerceAtLeast(0)
+            val candidateTitle = arguments["title"]?.toString()?.trim()?.takeIf { it.length >= 2 } ?: "یادآور شخصی"
+            if (suggestedHour != null && suggestedMinute != null) {
+                val nextDay = today + baseOffset + 1L
+                val nextDateLabel = JalaliCalendar.formatEpochDayLabel(nextDay, true)
+                val nextTimeLabel = PersianTextUtils.formatSmartExactTime(suggestedHour, suggestedMinute, suggestedSecond, true)
+                val payload = JSONObject().apply {
+                    put("title", candidateTitle)
+                    put("epochDay", nextDay)
+                    put("hour", suggestedHour)
+                    put("minute", suggestedMinute)
+                    put("second", suggestedSecond)
+                }.toString()
+                return ToolExecutionResult(
+                    executed = false,
+                    actionTag = null,
+                    summaryText = "ساعت ۲۴ و بالاتر در قالب ۲۴ ساعته نامعتبر است (بازه مجاز ۰۰ تا ۲۳).\n" +
+                        "آیا منظورتان ساعت $nextTimeLabel بامداد ($nextDateLabel) است؟ در صورت تایید، همین ساعت را ثبت می‌کنم.",
+                    pendingConfirmationType = "CREATE_REMINDER_NEXT_DAY",
+                    pendingConfirmationPayload = payload
+                )
+            }
             return ToolExecutionResult(
                 executed = false,
                 actionTag = null,
-                summaryText = "لطفاً عنوان یادآور و ساعت آن را مشخص کنید تا بتوانم ثبتش کنم."
+                summaryText = "ساعت واردشده در قالب ۲۴ ساعته نامعتبر است. لطفاً ساعتی بین ۰۰:۰۰ تا ۲۳:۵۹ بفرمایید."
             )
         }
 
-        val (parsedHour, parsedMinute) = parseHourAndMinute(arguments)
+        val title = arguments["title"]?.toString()?.trim()?.takeIf { it.length >= 2 }
+        val (parsedHour, parsedMinute, parsedSecond) = parseHourMinuteSecond(arguments)
         val requireExplicitTime = arguments["require_explicit_time"]?.toString()?.toBooleanStrictOrNull() == true
+
+        if (title == null) {
+            val hint = if (parsedHour != null) {
+                val timeStr = PersianTextUtils.formatSmartExactTime(parsedHour, parsedMinute ?: 0, parsedSecond, true)
+                "برای تنظیم یادآور در ساعت $timeStr، لطفاً عنوان یا موضوع یادآور را مشخص کنید (مثلاً: «ساعت $timeStr یادآوری کن دارو بخورم»)."
+            } else {
+                "لطفاً عنوان یادآور و ساعت دقیق آن را مشخص کنید تا بتوانم ثبتش کنم."
+            }
+            return ToolExecutionResult(
+                executed = false,
+                actionTag = null,
+                summaryText = hint
+            )
+        }
+
         if (requireExplicitTime && parsedHour == null) {
             return ToolExecutionResult(
                 executed = false,
@@ -106,59 +153,179 @@ class ToolRouter(
 
         val hour = (parsedHour ?: 9).coerceIn(0, 23)
         val minute = (parsedMinute ?: 0).coerceIn(0, 59)
+        val second = parsedSecond.coerceIn(0, 59)
         val daysOffset = arguments["days_offset"]?.toString()?.toIntOrNull()
             ?: arguments["daysFromNow"]?.toString()?.toIntOrNull()
             ?: 0
         val hasExplicitToday = arguments["has_explicit_today"]?.toString()?.toBooleanStrictOrNull() ?: false
         val isDaily = arguments["is_daily"]?.toString()?.toBooleanStrictOrNull() == true
+        val soundKey = arguments["sound_key"]?.toString()?.takeIf { it.isNotBlank() } ?: AlarmSoundOption.DEFAULT_ALARM.key
+        val soundUri = arguments["sound_uri"]?.toString()?.takeIf { it.isNotBlank() }
 
         var targetDay = today + daysOffset
-        if (!isDaily && daysOffset == 0 && !hasExplicitToday) {
-            val cal = java.util.Calendar.getInstance()
-            val currentLocalMinutes = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
-            if ((hour * 60 + minute) <= currentLocalMinutes) {
-                targetDay = today + 1L
+        var passedTodayNote = ""
+        if (!isDaily && daysOffset == 0) {
+            val scheduledMillis = JalaliCalendar.millisAtDateAndTime(targetDay, hour, minute, second)
+            if (scheduledMillis <= System.currentTimeMillis()) {
+                if (!hasExplicitToday) {
+                    targetDay = today + 1L
+                } else {
+                    passedTodayNote = "\n(توجه: این ساعت برای امروز گذشته است و سیستم آن را برای نزدیک‌ترین زمان قابل اجرا یا فردا تنظیم می‌کند.)"
+                }
             }
         }
 
-        val reminderId = repository.replaceReminderForTarget(
-            ReminderEntity(
-                targetType = "CUSTOM",
-                targetId = System.currentTimeMillis(),
-                title = title,
-                message = "یادآور: $title",
-                hour = hour,
-                minute = minute,
-                epochDay = targetDay,
-                isRepeatingDaily = isDaily,
-                isEnabled = true
-            )
-        )
-        val tag = "reminder_$reminderId"
-        val notificationId = 50000 + reminderId.toInt()
-        if (isDaily) {
-            reminderScheduler?.scheduleDailyReminder(
-                uniqueTag = tag,
-                notificationId = notificationId,
-                title = title,
-                message = "زمان رسیدگی به «$title» فرا رسیده است.",
-                hour = hour,
-                minute = minute
-            )
-        } else {
-            reminderScheduler?.scheduleOneTimeReminder(
-                uniqueTag = tag,
-                notificationId = notificationId,
-                title = title,
-                message = "زمان رسیدگی به «$title» فرا رسیده است.",
-                epochDay = targetDay,
-                hour = hour,
-                minute = minute
-            )
+        val targetType = arguments["target_type"]?.toString()?.trim()?.uppercase().orEmpty()
+        val targetId = arguments["target_id"]?.toString()?.toLongOrNull() ?: 0L
+
+        var reminderId: Long
+        var outcomePermissionNote = ""
+        if (targetType == Tak1AlarmCoordinator.TARGET_GOAL && targetId > 0L) {
+            val goal = repository.getGoalById(targetId)
+            if (goal != null) {
+                val updatedGoal = goal.copy(
+                    reminderEnabled = true,
+                    reminderHour = hour,
+                    reminderMinute = minute,
+                    reminderSecond = second,
+                    reminderEpochDay = targetDay,
+                    reminderRepeatingDaily = isDaily,
+                    alarmSoundKey = soundKey,
+                    alarmSoundUri = soundUri
+                )
+                repository.updateGoal(updatedGoal)
+                if (alarmCoordinator != null) {
+                    val outcome = alarmCoordinator.scheduleGoalReminder(updatedGoal)
+                    reminderId = outcome?.reminderId ?: 0L
+                    outcomePermissionNote = buildPermissionWarning(outcome?.permissionStatus)
+                } else {
+                    reminderId = repository.replaceReminderForTarget(
+                        ReminderEntity(
+                            targetType = Tak1AlarmCoordinator.TARGET_GOAL,
+                            targetId = goal.id,
+                            title = goal.title,
+                            message = "زمان رسیدگی به هدف «${goal.title}» است.",
+                            hour = hour,
+                            minute = minute,
+                            second = second,
+                            epochDay = targetDay,
+                            isRepeatingDaily = isDaily,
+                            isEnabled = true,
+                            alarmSoundKey = soundKey,
+                            alarmSoundUri = soundUri
+                        )
+                    )
+                    if (isDaily) {
+                        reminderScheduler?.scheduleDailyReminder(
+                            uniqueTag = "goal_${goal.id}",
+                            notificationId = Tak1AlarmCoordinator.notificationIdFor(Tak1AlarmCoordinator.TARGET_GOAL, goal.id, reminderId),
+                            title = goal.title,
+                            message = "زمان رسیدگی به هدف «${goal.title}» است.",
+                            hour = hour,
+                            minute = minute,
+                            second = second,
+                            alarmSoundKey = soundKey,
+                            alarmSoundUri = soundUri,
+                            targetType = Tak1AlarmCoordinator.TARGET_GOAL
+                        )
+                    } else {
+                        reminderScheduler?.scheduleOneTimeReminder(
+                            uniqueTag = "goal_${goal.id}",
+                            notificationId = Tak1AlarmCoordinator.notificationIdFor(Tak1AlarmCoordinator.TARGET_GOAL, goal.id, reminderId),
+                            title = goal.title,
+                            message = "زمان رسیدگی به هدف «${goal.title}» است.",
+                            epochDay = targetDay,
+                            hour = hour,
+                            minute = minute,
+                            second = second,
+                            alarmSoundKey = soundKey,
+                            alarmSoundUri = soundUri,
+                            targetType = Tak1AlarmCoordinator.TARGET_GOAL
+                        )
+                    }
+                }
+                val dateLabel = if (isDaily) "هر روز" else JalaliCalendar.formatEpochDayLabel(targetDay, true)
+                val timeLabel = PersianTextUtils.formatSmartExactTime(hour, minute, second, true)
+                val periodNote = arguments["period_clarification"]?.toString()?.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
+                reminderScheduler?.sendRegistrationNotification(
+                    itemType = "یادآور هدف",
+                    title = goal.title,
+                    details = "برای $dateLabel ساعت $timeLabel"
+                )
+                return ToolExecutionResult(
+                    executed = true,
+                    actionTag = "CREATE_REMINDER",
+                    summaryText = "زنگ یادآور هدف «${goal.title}» برای $dateLabel ساعت $timeLabel در Room ذخیره و در AlarmManager زمان‌بندی شد.$periodNote$passedTodayNote$outcomePermissionNote",
+                    createdEntityId = reminderId,
+                    actionModule = AssistantModule.REMINDERS.key
+                )
+            }
         }
 
-        val dateLabel = JalaliCalendar.formatEpochDayLabel(targetDay, true)
-        val timeLabel = PersianTextUtils.formatTime(hour, minute, true)
+        if (alarmCoordinator != null) {
+            val outcome = alarmCoordinator.scheduleCustomReminder(
+                title = title,
+                message = "زمان رسیدگی به «$title» فرا رسیده است.",
+                epochDay = targetDay,
+                hour = hour,
+                minute = minute,
+                second = second,
+                isRepeatingDaily = isDaily,
+                soundKey = soundKey,
+                soundUri = soundUri
+            )
+            reminderId = outcome.reminderId
+            outcomePermissionNote = buildPermissionWarning(outcome.permissionStatus)
+        } else {
+            reminderId = repository.replaceReminderForTarget(
+                ReminderEntity(
+                    targetType = "CUSTOM",
+                    targetId = System.currentTimeMillis(),
+                    title = title,
+                    message = "یادآور: $title",
+                    hour = hour,
+                    minute = minute,
+                    second = second,
+                    epochDay = targetDay,
+                    isRepeatingDaily = isDaily,
+                    isEnabled = true,
+                    alarmSoundKey = soundKey,
+                    alarmSoundUri = soundUri
+                )
+            )
+            val tag = "reminder_$reminderId"
+            val notificationId = 50000 + reminderId.toInt()
+            if (isDaily) {
+                reminderScheduler?.scheduleDailyReminder(
+                    uniqueTag = tag,
+                    notificationId = notificationId,
+                    title = title,
+                    message = "زمان رسیدگی به «$title» فرا رسیده است.",
+                    hour = hour,
+                    minute = minute,
+                    second = second,
+                    alarmSoundKey = soundKey,
+                    alarmSoundUri = soundUri
+                )
+            } else {
+                reminderScheduler?.scheduleOneTimeReminder(
+                    uniqueTag = tag,
+                    notificationId = notificationId,
+                    title = title,
+                    message = "زمان رسیدگی به «$title» فرا رسیده است.",
+                    epochDay = targetDay,
+                    hour = hour,
+                    minute = minute,
+                    second = second,
+                    alarmSoundKey = soundKey,
+                    alarmSoundUri = soundUri
+                )
+            }
+        }
+
+        val dateLabel = if (isDaily) "هر روز" else JalaliCalendar.formatEpochDayLabel(targetDay, true)
+        val timeLabel = PersianTextUtils.formatSmartExactTime(hour, minute, second, true)
+        val periodNote = arguments["period_clarification"]?.toString()?.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
         reminderScheduler?.sendRegistrationNotification(
             itemType = "یادآور",
             title = title,
@@ -167,7 +334,7 @@ class ToolRouter(
         return ToolExecutionResult(
             executed = true,
             actionTag = "CREATE_REMINDER",
-            summaryText = "یادآور «$title» برای $dateLabel ساعت $timeLabel در Room ذخیره و در AlarmManager زمان‌بندی شد.",
+            summaryText = "یادآور «$title» برای $dateLabel ساعت $timeLabel در Room ذخیره و در AlarmManager زمان‌بندی شد.$periodNote$passedTodayNote$outcomePermissionNote",
             createdEntityId = reminderId,
             actionModule = AssistantModule.REMINDERS.key
         )
@@ -177,6 +344,13 @@ class ToolRouter(
         arguments: Map<String, Any?>,
         today: Long
     ): ToolExecutionResult {
+        if (arguments["is_invalid_24h"]?.toString()?.toBooleanStrictOrNull() == true) {
+            return ToolExecutionResult(
+                executed = false,
+                actionTag = null,
+                summaryText = "ساعت واردشده در قالب ۲۴ ساعته نامعتبر است (بازه مجاز ۰۰:۰۰ تا ۲۳:۵۹)."
+            )
+        }
         val all = repository.getAllRemindersOnce()
         val idArg = arguments["reminder_id"]?.toString()?.toLongOrNull()
         val query = (arguments["query"] ?: arguments["title"])?.toString()?.trim().orEmpty()
@@ -190,20 +364,17 @@ class ToolRouter(
             summaryText = "یادآوری برای ویرایش یافت نشد."
         )
 
-        val (parsedHour, parsedMinute) = parseHourAndMinute(arguments)
+        val (parsedHour, parsedMinute, parsedSecond) = parseHourMinuteSecond(arguments)
         val newHour = (parsedHour ?: existing.hour).coerceIn(0, 23)
         val newMinute = (parsedMinute ?: existing.minute).coerceIn(0, 59)
+        val newSecond = if (parsedHour != null) parsedSecond.coerceIn(0, 59) else existing.second
         val daysOffset = arguments["days_offset"]?.toString()?.toIntOrNull()
             ?: arguments["daysFromNow"]?.toString()?.toIntOrNull()
         val newDay = if (daysOffset != null) today + daysOffset else existing.epochDay
         val newTitle = arguments["new_title"]?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: existing.title
 
         val normalizedType = existing.targetType.uppercase()
-        val tag = if (normalizedType == "CUSTOM") {
-            "reminder_${existing.id}"
-        } else {
-            "${existing.targetType.lowercase()}_${existing.targetId}"
-        }
+        val tag = Tak1AlarmCoordinator.uniqueTagFor(normalizedType, existing.targetId, existing.id)
         reminderScheduler?.cancelReminder(tag)
 
         val savedId = repository.replaceReminderForTarget(
@@ -211,6 +382,7 @@ class ToolRouter(
                 title = newTitle,
                 hour = newHour,
                 minute = newMinute,
+                second = newSecond,
                 epochDay = newDay,
                 isEnabled = true
             )
@@ -222,19 +394,27 @@ class ToolRouter(
                         reminderEnabled = true,
                         reminderHour = newHour,
                         reminderMinute = newMinute,
+                        reminderSecond = newSecond,
+                        reminderEpochDay = newDay,
                         dateEpochDay = newDay
                     )
                 )
             }
+        } else if (normalizedType == "GOAL") {
+            repository.getGoalById(existing.targetId)?.let { goal ->
+                repository.updateGoal(
+                    goal.copy(
+                        reminderEnabled = true,
+                        reminderHour = newHour,
+                        reminderMinute = newMinute,
+                        reminderSecond = newSecond,
+                        reminderEpochDay = newDay
+                    )
+                )
+            }
         }
-        val newTag = if (normalizedType == "CUSTOM") "reminder_$savedId" else tag
-        val notifId = when (normalizedType) {
-            "GOAL" -> 10_000 + existing.targetId.toInt()
-            "HABIT" -> 20_000 + existing.targetId.toInt()
-            "ACTIVITY" -> 30_000 + existing.targetId.toInt()
-            "ROUTINE" -> 40_000 + existing.targetId.toInt()
-            else -> 50_000 + savedId.toInt()
-        }
+        val newTag = Tak1AlarmCoordinator.uniqueTagFor(normalizedType, existing.targetId, savedId)
+        val notifId = Tak1AlarmCoordinator.notificationIdFor(normalizedType, existing.targetId, savedId)
         if (existing.isRepeatingDaily) {
             reminderScheduler?.scheduleDailyReminder(
                 uniqueTag = newTag,
@@ -242,7 +422,11 @@ class ToolRouter(
                 title = newTitle,
                 message = existing.message,
                 hour = newHour,
-                minute = newMinute
+                minute = newMinute,
+                second = newSecond,
+                alarmSoundKey = existing.alarmSoundKey,
+                alarmSoundUri = existing.alarmSoundUri,
+                targetType = normalizedType
             )
         } else {
             reminderScheduler?.scheduleOneTimeReminder(
@@ -252,10 +436,14 @@ class ToolRouter(
                 message = existing.message,
                 epochDay = newDay,
                 hour = newHour,
-                minute = newMinute
+                minute = newMinute,
+                second = newSecond,
+                alarmSoundKey = existing.alarmSoundKey,
+                alarmSoundUri = existing.alarmSoundUri,
+                targetType = normalizedType
             )
         }
-        val timeLabel = PersianTextUtils.formatTime(newHour, newMinute, true)
+        val timeLabel = PersianTextUtils.formatSmartExactTime(newHour, newMinute, newSecond, true)
         return ToolExecutionResult(
             executed = true,
             actionTag = "REMINDER_UPDATED",
@@ -296,18 +484,26 @@ class ToolRouter(
         }
 
         val normalizedType = target.targetType.uppercase()
-        val tag = if (normalizedType == "CUSTOM") {
-            "reminder_${target.id}"
+        if (alarmCoordinator != null) {
+            if (normalizedType == Tak1AlarmCoordinator.TARGET_CUSTOM) {
+                alarmCoordinator.cancelCustomReminder(target.id)
+            } else {
+                alarmCoordinator.cancelForTarget(normalizedType, target.targetId)
+            }
         } else {
-            "${target.targetType.lowercase()}_${target.targetId}"
+            val tag = Tak1AlarmCoordinator.uniqueTagFor(normalizedType, target.targetId, target.id)
+            reminderScheduler?.cancelReminder(tag)
+            repository.deleteReminderById(target.id)
         }
-        reminderScheduler?.cancelReminder(tag)
         if (normalizedType == "ACTIVITY") {
             repository.getActivityById(target.targetId)?.let { act ->
                 repository.updateActivity(act.copy(reminderEnabled = false))
             }
+        } else if (normalizedType == "GOAL") {
+            repository.getGoalById(target.targetId)?.let { goal ->
+                repository.updateGoal(goal.copy(reminderEnabled = false))
+            }
         }
-        repository.deleteReminderById(target.id)
         return ToolExecutionResult(
             executed = true,
             actionTag = "REMINDER_DELETED",
@@ -321,8 +517,8 @@ class ToolRouter(
             "هیچ یادآور فعالی در سیستم ثبت نشده است."
         } else {
             "یادآورهای فعال شما:\n" + reminders.joinToString("\n") { rem ->
-                val dateLabel = JalaliCalendar.formatEpochDayLabel(rem.epochDay, true)
-                val timeLabel = PersianTextUtils.formatTime(rem.hour, rem.minute, true)
+                val dateLabel = if (rem.isRepeatingDaily) "هر روز" else JalaliCalendar.formatEpochDayLabel(rem.epochDay, true)
+                val timeLabel = PersianTextUtils.formatSmartExactTime(rem.hour, rem.minute, rem.second, true)
                 "- ${rem.title} ($dateLabel، ساعت $timeLabel)"
             }
         }
@@ -405,7 +601,7 @@ class ToolRouter(
 
     private suspend fun handleCreateTask(arguments: Map<String, Any?>, today: Long): ToolExecutionResult {
         val title = arguments["title"]?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: "کار جدید"
-        val (hour, minute) = parseHourAndMinute(arguments)
+        val (hour, minute, second) = parseHourMinuteSecond(arguments)
         val minutes = hour?.let { it * 60 + (minute ?: 0) }
         val daysOffset = arguments["days_offset"]?.toString()?.toIntOrNull()
             ?: arguments["daysFromNow"]?.toString()?.toIntOrNull()
@@ -421,40 +617,48 @@ class ToolRouter(
         }
         val withReminder = arguments["reminder"]?.toString()?.toBooleanStrictOrNull() == true && hour != null
 
-        val activityId = repository.saveActivity(
-            ActivityTaskEntity(
-                title = title,
-                dateEpochDay = targetDay,
-                startTimeMinutes = minutes,
-                reminderEnabled = withReminder,
-                reminderHour = hour ?: 9,
-                reminderMinute = minute ?: 0
-            )
+        val activityEntity = ActivityTaskEntity(
+            title = title,
+            dateEpochDay = targetDay,
+            startTimeMinutes = minutes,
+            reminderEnabled = withReminder,
+            reminderHour = hour ?: 9,
+            reminderMinute = minute ?: 0,
+            reminderSecond = second,
+            reminderEpochDay = if (withReminder) targetDay else null
         )
+        val activityId = repository.saveActivity(activityEntity)
         if (withReminder && hour != null) {
-            val tag = "activity_$activityId"
-            val reqId = reminderScheduler?.scheduleOneTimeReminder(
-                uniqueTag = tag,
-                notificationId = 30000 + activityId.toInt(),
-                title = "یادآور فعالیت: $title",
-                message = "زمان انجام «$title» فرا رسیده است.",
-                epochDay = targetDay,
-                hour = hour,
-                minute = minute ?: 0
-            )
-            repository.replaceReminderForTarget(
-                ReminderEntity(
-                    targetType = "ACTIVITY",
-                    targetId = activityId,
+            val savedEntity = activityEntity.copy(id = activityId)
+            if (alarmCoordinator != null) {
+                alarmCoordinator.scheduleActivityReminder(savedEntity)
+            } else {
+                val tag = "activity_$activityId"
+                val reqId = reminderScheduler?.scheduleOneTimeReminder(
+                    uniqueTag = tag,
+                    notificationId = 30000 + activityId.toInt(),
                     title = title,
-                    message = "یادآور فعالیت",
+                    message = "زمان انجام «$title» فرا رسیده است.",
+                    epochDay = targetDay,
                     hour = hour,
                     minute = minute ?: 0,
-                    epochDay = targetDay,
-                    isRepeatingDaily = false,
-                    workRequestUuid = reqId
+                    second = second
                 )
-            )
+                repository.replaceReminderForTarget(
+                    ReminderEntity(
+                        targetType = "ACTIVITY",
+                        targetId = activityId,
+                        title = title,
+                        message = "زمان انجام «$title» فرا رسیده است.",
+                        hour = hour,
+                        minute = minute ?: 0,
+                        second = second,
+                        epochDay = targetDay,
+                        isRepeatingDaily = false,
+                        workRequestUuid = reqId
+                    )
+                )
+            }
         }
         reminderScheduler?.sendRegistrationNotification(
             itemType = "فعالیت",
@@ -479,8 +683,12 @@ class ToolRouter(
         } ?: return ToolExecutionResult(false, null, "وظیفه ناتمامی با این عنوان یافت نشد.")
 
         repository.toggleActivityComplete(target)
-        reminderScheduler?.cancelReminder("activity_${target.id}")
-        repository.removeReminderForTarget("ACTIVITY", target.id)
+        if (alarmCoordinator != null) {
+            alarmCoordinator.cancelForTarget(Tak1AlarmCoordinator.TARGET_ACTIVITY, target.id)
+        } else {
+            reminderScheduler?.cancelReminder("activity_${target.id}")
+            repository.removeReminderForTarget("ACTIVITY", target.id)
+        }
         return ToolExecutionResult(
             executed = true,
             actionTag = "TASK_COMPLETED",
@@ -549,18 +757,29 @@ class ToolRouter(
         )
     }
 
-    private fun parseHourAndMinute(arguments: Map<String, Any?>): Pair<Int?, Int?> {
+    private fun parseHourMinuteSecond(arguments: Map<String, Any?>): Triple<Int?, Int?, Int> {
         val explicitHour = arguments["hour"]?.toString()?.toIntOrNull()?.coerceIn(0, 23)
         val explicitMin = arguments["minute"]?.toString()?.toIntOrNull()?.coerceIn(0, 59)
-        if (explicitHour != null) return explicitHour to (explicitMin ?: 0)
+        val explicitSec = arguments["second"]?.toString()?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+        if (explicitHour != null) return Triple(explicitHour, explicitMin ?: 0, explicitSec)
 
         val timeStr = arguments["time"]?.toString()?.let { PersianTextUtils.toEnglishDigits(it) }.orEmpty()
-        val match = Regex("(\\d{1,2})(?::(\\d{1,2}))?").find(timeStr)
-        if (match != null) {
-            val h = match.groupValues[1].toIntOrNull()?.coerceIn(0, 23)
-            val m = match.groupValues.getOrNull(2)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
-            if (h != null) return h to m
+        val parsed = PersianNumberAndDateParser.parseTimeExpression(timeStr)
+        if (parsed != null && !parsed.isInvalidOver24 && parsed.hour != null) {
+            return Triple(parsed.hour, parsed.minute ?: 0, parsed.second)
         }
-        return null to null
+        return Triple(null, null, 0)
+    }
+
+    private fun buildPermissionWarning(status: AlarmPermissionStatus?): String {
+        if (status == null) return ""
+        val warnings = mutableListOf<String>()
+        if (!status.notificationsAllowed) {
+            warnings.add("مجوز اعلان‌ها (Notifications) در سیستم غیرفعال است")
+        }
+        if (!status.exactAlarmAllowed) {
+            warnings.add("مجوز هشدار دقیق (Exact Alarm) در تنظیمات اندروید اعطا نشده است")
+        }
+        return if (warnings.isEmpty()) "" else "\n\nهشدار: ${warnings.joinToString(" و ")}. لطفاً از بخش یادآورها یا تنظیمات گوشی فعال کنید."
     }
 }

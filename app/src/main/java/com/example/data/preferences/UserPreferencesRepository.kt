@@ -80,6 +80,11 @@ data class UserPreferences(
     val dailySummaryEnabled: Boolean = false,
     val dailySummaryHour: Int = 20,
     val dailySummaryMinute: Int = 0,
+    val dailySummarySecond: Int = 0,
+    val dailySummarySoundKey: String = "DEFAULT_ALARM",
+    val dailySummarySoundUri: String? = null,
+    val defaultAlarmSoundKey: String = "DEFAULT_ALARM",
+    val defaultAlarmSoundUri: String? = null,
     val usePersianDigits: Boolean = true,
     val firstLaunchTimestamp: Long = 0L,
     val reviewReminderScheduled: Boolean = false,
@@ -107,6 +112,11 @@ class UserPreferencesRepository(private val context: Context) {
         val DAILY_SUMMARY_ENABLED = booleanPreferencesKey("daily_summary_enabled")
         val DAILY_SUMMARY_HOUR = intPreferencesKey("daily_summary_hour")
         val DAILY_SUMMARY_MINUTE = intPreferencesKey("daily_summary_minute")
+        val DAILY_SUMMARY_SECOND = intPreferencesKey("daily_summary_second")
+        val DAILY_SUMMARY_SOUND_KEY = stringPreferencesKey("daily_summary_sound_key")
+        val DAILY_SUMMARY_SOUND_URI = stringPreferencesKey("daily_summary_sound_uri")
+        val DEFAULT_ALARM_SOUND_KEY = stringPreferencesKey("default_alarm_sound_key")
+        val DEFAULT_ALARM_SOUND_URI = stringPreferencesKey("default_alarm_sound_uri")
         val USE_PERSIAN_DIGITS = booleanPreferencesKey("use_persian_digits")
         val FIRST_LAUNCH_TIMESTAMP = longPreferencesKey("first_launch_timestamp")
         val REVIEW_REMINDER_SCHEDULED = booleanPreferencesKey("review_reminder_scheduled")
@@ -135,6 +145,11 @@ class UserPreferencesRepository(private val context: Context) {
             dailySummaryEnabled = prefs[Keys.DAILY_SUMMARY_ENABLED] ?: false,
             dailySummaryHour = prefs[Keys.DAILY_SUMMARY_HOUR] ?: 20,
             dailySummaryMinute = prefs[Keys.DAILY_SUMMARY_MINUTE] ?: 0,
+            dailySummarySecond = prefs[Keys.DAILY_SUMMARY_SECOND] ?: 0,
+            dailySummarySoundKey = prefs[Keys.DAILY_SUMMARY_SOUND_KEY] ?: "DEFAULT_ALARM",
+            dailySummarySoundUri = prefs[Keys.DAILY_SUMMARY_SOUND_URI],
+            defaultAlarmSoundKey = prefs[Keys.DEFAULT_ALARM_SOUND_KEY] ?: "DEFAULT_ALARM",
+            defaultAlarmSoundUri = prefs[Keys.DEFAULT_ALARM_SOUND_URI],
             usePersianDigits = prefs[Keys.USE_PERSIAN_DIGITS] ?: true,
             firstLaunchTimestamp = prefs[Keys.FIRST_LAUNCH_TIMESTAMP] ?: 0L,
             reviewReminderScheduled = prefs[Keys.REVIEW_REMINDER_SCHEDULED] ?: false,
@@ -186,11 +201,36 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.NOTIFICATIONS_ENABLED] = enabled }
     }
 
-    suspend fun setDailySummaryReminder(enabled: Boolean, hour: Int, minute: Int) {
+    suspend fun setDailySummaryReminder(
+        enabled: Boolean,
+        hour: Int,
+        minute: Int,
+        second: Int = 0,
+        soundKey: String = "DEFAULT_ALARM",
+        soundUri: String? = null
+    ) {
         context.dataStore.edit {
             it[Keys.DAILY_SUMMARY_ENABLED] = enabled
-            it[Keys.DAILY_SUMMARY_HOUR] = hour
-            it[Keys.DAILY_SUMMARY_MINUTE] = minute
+            it[Keys.DAILY_SUMMARY_HOUR] = hour.coerceIn(0, 23)
+            it[Keys.DAILY_SUMMARY_MINUTE] = minute.coerceIn(0, 59)
+            it[Keys.DAILY_SUMMARY_SECOND] = second.coerceIn(0, 59)
+            it[Keys.DAILY_SUMMARY_SOUND_KEY] = soundKey
+            if (soundUri.isNullOrBlank()) {
+                it.remove(Keys.DAILY_SUMMARY_SOUND_URI)
+            } else {
+                it[Keys.DAILY_SUMMARY_SOUND_URI] = soundUri
+            }
+        }
+    }
+
+    suspend fun setDefaultAlarmSound(soundKey: String, soundUri: String?) {
+        context.dataStore.edit {
+            it[Keys.DEFAULT_ALARM_SOUND_KEY] = soundKey
+            if (soundUri.isNullOrBlank()) {
+                it.remove(Keys.DEFAULT_ALARM_SOUND_URI)
+            } else {
+                it[Keys.DEFAULT_ALARM_SOUND_URI] = soundUri
+            }
         }
     }
 

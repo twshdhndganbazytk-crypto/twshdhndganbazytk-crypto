@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material3.FilterChip
@@ -45,8 +44,9 @@ import com.example.components.FormBottomActionBar
 import com.example.components.FormOutlinedInput
 import com.example.components.FormSelectorCard
 import com.example.components.JalaliDatePickerDialog
-import com.example.components.PersianTimePickerDialog
+import com.example.components.PastAlarmTimeConfirmationDialog
 import com.example.components.SubScreenTopBar
+import com.example.components.Tak1ReminderSection
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.GoalEntity
 import com.example.domain.GoalStatus
@@ -60,14 +60,13 @@ import com.example.ui.theme.TextSecondary
 import com.example.utilities.JalaliCalendar
 import com.example.utilities.PersianTextUtils
 
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
-
 @Composable
 fun GoalFormScreen(
     existingGoal: GoalEntity?,
     categories: List<CategoryEntity>,
     usePersianDigits: Boolean,
+    defaultAlarmSoundKey: String = "DEFAULT_ALARM",
+    defaultAlarmSoundUri: String? = null,
     onSave: (
         goalId: Long?,
         title: String,
@@ -81,6 +80,11 @@ fun GoalFormScreen(
         reminderEnabled: Boolean,
         reminderHour: Int,
         reminderMinute: Int,
+        reminderSecond: Int,
+        reminderEpochDay: Long?,
+        reminderRepeatingDaily: Boolean,
+        alarmSoundKey: String,
+        alarmSoundUri: String?,
         targetAmount: Double?,
         currentAmount: Double,
         amountUnit: String
@@ -96,6 +100,14 @@ fun GoalFormScreen(
     var reminderEnabled by remember { mutableStateOf(existingGoal?.reminderEnabled ?: false) }
     var reminderHour by remember { mutableIntStateOf(existingGoal?.reminderHour ?: 9) }
     var reminderMinute by remember { mutableIntStateOf(existingGoal?.reminderMinute ?: 0) }
+    var reminderSecond by remember { mutableIntStateOf(existingGoal?.reminderSecond ?: 0) }
+    var reminderEpochDay by remember {
+        mutableLongStateOf(existingGoal?.reminderEpochDay ?: existingGoal?.startEpochDay ?: JalaliCalendar.todayEpochDay())
+    }
+    var reminderRepeatingDaily by remember { mutableStateOf(existingGoal?.reminderRepeatingDaily ?: true) }
+    var alarmSoundKey by remember { mutableStateOf(existingGoal?.alarmSoundKey ?: defaultAlarmSoundKey) }
+    var alarmSoundUri by remember { mutableStateOf(existingGoal?.alarmSoundUri ?: defaultAlarmSoundUri) }
+
     var showMoreSettings by remember { mutableStateOf(existingGoal != null) }
     var selectedStatus by remember { mutableStateOf(existingGoal?.status ?: GoalStatus.ACTIVE.key) }
     var progress by remember { mutableIntStateOf(existingGoal?.progress ?: 0) }
@@ -126,6 +138,11 @@ fun GoalFormScreen(
             reminderEnabled = existingGoal.reminderEnabled
             reminderHour = existingGoal.reminderHour
             reminderMinute = existingGoal.reminderMinute
+            reminderSecond = existingGoal.reminderSecond
+            reminderEpochDay = existingGoal.reminderEpochDay ?: existingGoal.startEpochDay
+            reminderRepeatingDaily = existingGoal.reminderRepeatingDaily
+            alarmSoundKey = existingGoal.alarmSoundKey
+            alarmSoundUri = existingGoal.alarmSoundUri
             selectedStatus = existingGoal.status
             progress = existingGoal.progress
             priority = existingGoal.priority
@@ -142,9 +159,50 @@ fun GoalFormScreen(
     var showCategoryDialog by remember { mutableStateOf(false) }
     var showStartDateDialog by remember { mutableStateOf(false) }
     var showEndDateDialog by remember { mutableStateOf(false) }
-    var showReminderDialog by remember { mutableStateOf(false) }
+    var showPastTimeDialog by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     val selectedCategoryName = categories.firstOrNull { it.id == selectedCategoryId }?.name ?: "انتخاب"
+
+    fun submitGoal(finalReminderEpochDay: Long) {
+        val parsedTarget = PersianTextUtils.toEnglishDigits(targetAmountText)
+            .replace(",", "")
+            .trim()
+            .toDoubleOrNull()
+            ?.takeIf { it > 0.0 }
+        val parsedCurrent = PersianTextUtils.toEnglishDigits(currentAmountText)
+            .replace(",", "")
+            .trim()
+            .toDoubleOrNull()
+            ?.coerceAtLeast(0.0) ?: 0.0
+        val effectiveProgress = if (parsedTarget != null && parsedTarget > 0.0) {
+            ((parsedCurrent / parsedTarget) * 100.0).toInt().coerceIn(0, 100)
+        } else {
+            progress
+        }
+        onSave(
+            existingGoal?.id,
+            title.trim(),
+            description,
+            selectedCategoryId,
+            startEpochDay,
+            endEpochDay,
+            selectedStatus,
+            effectiveProgress,
+            priority,
+            reminderEnabled,
+            reminderHour,
+            reminderMinute,
+            reminderSecond,
+            if (reminderEnabled) finalReminderEpochDay else null,
+            reminderRepeatingDaily,
+            alarmSoundKey,
+            alarmSoundUri,
+            parsedTarget,
+            parsedCurrent,
+            amountUnit.trim()
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -166,11 +224,23 @@ fun GoalFormScreen(
         ) {
             FormOutlinedInput(
                 value = title,
-                onValueChange = { title = it },
+                onValueChange = {
+                    title = it
+                    validationError = null
+                },
                 label = "عنوان هدف",
                 placeholder = "مثلاً: یادگیری زبان انگلیسی",
                 testTag = "goal_title_input"
             )
+
+            validationError?.let { err ->
+                Text(
+                    text = err,
+                    color = com.example.ui.theme.DangerRed,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
 
             FormSelectorCard(
                 icon = Icons.Filled.GridView,
@@ -198,16 +268,32 @@ fun GoalFormScreen(
                 testTag = "goal_end_date_selector"
             )
 
-            FormSelectorCard(
-                icon = Icons.Filled.Alarm,
-                label = "یادآوری",
-                pillText = if (reminderEnabled) {
-                    PersianTextUtils.formatTime(reminderHour, reminderMinute, usePersianDigits)
-                } else {
-                    PersianTextUtils.formatInt(0, usePersianDigits)
+            Tak1ReminderSection(
+                testTagPrefix = "goal",
+                selectorCardTestTag = "goal_reminder_selector",
+                reminderEnabled = reminderEnabled,
+                onReminderEnabledChange = { reminderEnabled = it },
+                reminderHour = reminderHour,
+                reminderMinute = reminderMinute,
+                reminderSecond = reminderSecond,
+                onExactTimeChange = { h, m, s, _ ->
+                    reminderHour = h
+                    reminderMinute = m
+                    reminderSecond = s
                 },
-                onClick = { showReminderDialog = true },
-                testTag = "goal_reminder_selector"
+                reminderEpochDay = reminderEpochDay,
+                onEpochDayChange = { reminderEpochDay = it },
+                isRepeatingDaily = reminderRepeatingDaily,
+                onRepeatingDailyChange = { reminderRepeatingDaily = it },
+                showDateSelector = true,
+                alarmSoundKey = alarmSoundKey,
+                alarmSoundUri = alarmSoundUri,
+                onAlarmSoundChange = { key, uri ->
+                    alarmSoundKey = key
+                    alarmSoundUri = uri
+                },
+                usePersianDigits = usePersianDigits,
+                itemTitlePreview = title
             )
 
             // "تنظیمات بیشتر" switch row matching screenshot
@@ -333,28 +419,6 @@ fun GoalFormScreen(
                                 )
                             )
                         }
-
-                        if (reminderEnabled) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("یادآوری روزانه فعال است", color = accent.primary, style = MaterialTheme.typography.bodySmall)
-                                Surface(
-                                    onClick = { reminderEnabled = false },
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = accent.pillBg
-                                ) {
-                                    Text(
-                                        text = "حذف یادآور",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = accent.primary,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -365,7 +429,9 @@ fun GoalFormScreen(
             ) {
                 val startTxt = JalaliCalendar.formatEpochDayLabel(startEpochDay, usePersianDigits)
                 val alarmTxt = if (reminderEnabled) {
-                    "یادآور روزانه ساعت ${PersianTextUtils.formatTime(reminderHour, reminderMinute, usePersianDigits)}"
+                    val timeTxt = PersianTextUtils.formatSmartExactTime(reminderHour, reminderMinute, reminderSecond, usePersianDigits)
+                    if (reminderRepeatingDaily) "یادآور روزانه ساعت $timeTxt"
+                    else "یادآور ${JalaliCalendar.formatEpochDayLabel(reminderEpochDay, usePersianDigits)} ساعت $timeTxt"
                 } else {
                     "بدون یادآور"
                 }
@@ -381,41 +447,38 @@ fun GoalFormScreen(
 
         FormBottomActionBar(
             onSubmit = {
-                if (title.isBlank()) return@FormBottomActionBar
-                val parsedTarget = PersianTextUtils.toEnglishDigits(targetAmountText)
-                    .replace(",", "")
-                    .trim()
-                    .toDoubleOrNull()
-                    ?.takeIf { it > 0.0 }
-                val parsedCurrent = PersianTextUtils.toEnglishDigits(currentAmountText)
-                    .replace(",", "")
-                    .trim()
-                    .toDoubleOrNull()
-                    ?.coerceAtLeast(0.0) ?: 0.0
-                val effectiveProgress = if (parsedTarget != null && parsedTarget > 0.0) {
-                    ((parsedCurrent / parsedTarget) * 100.0).toInt().coerceIn(0, 100)
-                } else {
-                    progress
+                if (title.isBlank()) {
+                    validationError = "لطفاً عنوان هدف را وارد کنید."
+                    return@FormBottomActionBar
                 }
-                onSave(
-                    existingGoal?.id,
-                    title.trim(),
-                    description,
-                    selectedCategoryId,
-                    startEpochDay,
-                    endEpochDay,
-                    selectedStatus,
-                    effectiveProgress,
-                    priority,
-                    reminderEnabled,
-                    reminderHour,
-                    reminderMinute,
-                    parsedTarget,
-                    parsedCurrent,
-                    amountUnit.trim()
+                val today = JalaliCalendar.todayEpochDay()
+                val scheduledMillis = JalaliCalendar.millisAtDateAndTime(
+                    epochDay = reminderEpochDay,
+                    hour = reminderHour,
+                    minute = reminderMinute,
+                    second = reminderSecond
                 )
+                if (reminderEnabled && !reminderRepeatingDaily && reminderEpochDay == today && scheduledMillis <= System.currentTimeMillis()) {
+                    showPastTimeDialog = true
+                } else {
+                    submitGoal(reminderEpochDay)
+                }
             },
             onCancel = onCancel
+        )
+    }
+
+    if (showPastTimeDialog) {
+        PastAlarmTimeConfirmationDialog(
+            hour = reminderHour,
+            minute = reminderMinute,
+            second = reminderSecond,
+            usePersianDigits = usePersianDigits,
+            onMoveToTomorrowAndSave = {
+                showPastTimeDialog = false
+                submitGoal(reminderEpochDay + 1L)
+            },
+            onEditTime = { showPastTimeDialog = false }
         )
     }
 
@@ -452,21 +515,6 @@ fun GoalFormScreen(
                 showEndDateDialog = false
             },
             onDismiss = { showEndDateDialog = false }
-        )
-    }
-
-    if (showReminderDialog) {
-        PersianTimePickerDialog(
-            initialHour = reminderHour,
-            initialMinute = reminderMinute,
-            usePersianDigits = usePersianDigits,
-            onTimeSelected = { h, m ->
-                reminderHour = h
-                reminderMinute = m
-                reminderEnabled = true
-                showReminderDialog = false
-            },
-            onDismiss = { showReminderDialog = false }
         )
     }
 }

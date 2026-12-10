@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.AlarmManagerCompat
 import androidx.work.ExistingWorkPolicy
@@ -37,9 +38,13 @@ class ReminderScheduler(private val context: Context) {
         message: String,
         epochDay: Long,
         hour: Int,
-        minute: Int
+        minute: Int,
+        second: Int = 0,
+        alarmSoundKey: String = AlarmSoundOption.DEFAULT_ALARM.key,
+        alarmSoundUri: String? = null,
+        targetType: String = "CUSTOM"
     ): String {
-        val triggerMillis = JalaliCalendar.millisAtDateAndTime(epochDay, hour, minute)
+        val triggerMillis = JalaliCalendar.millisAtDateAndTime(epochDay, hour, minute, second)
             .coerceAtLeast(System.currentTimeMillis() + 5_000L)
 
         scheduleAlarmInternal(
@@ -50,7 +55,11 @@ class ReminderScheduler(private val context: Context) {
             triggerMillis = triggerMillis,
             isDaily = false,
             hour = hour,
-            minute = minute
+            minute = minute,
+            second = second,
+            alarmSoundKey = alarmSoundKey,
+            alarmSoundUri = alarmSoundUri,
+            targetType = targetType
         )
         return "alarm:$uniqueTag"
     }
@@ -62,16 +71,21 @@ class ReminderScheduler(private val context: Context) {
         message: String,
         hour: Int,
         minute: Int,
-        forceNextDay: Boolean = false
+        forceNextDay: Boolean = false,
+        second: Int = 0,
+        alarmSoundKey: String = AlarmSoundOption.DEFAULT_ALARM.key,
+        alarmSoundUri: String? = null,
+        targetType: String = "CUSTOM"
     ): String {
         val today = JalaliCalendar.todayEpochDay()
         var triggerMillis = JalaliCalendar.millisAtDateAndTime(
             epochDay = if (forceNextDay) today + 1 else today,
             hour = hour,
-            minute = minute
+            minute = minute,
+            second = second
         )
         if (!forceNextDay && triggerMillis <= System.currentTimeMillis()) {
-            triggerMillis = JalaliCalendar.millisAtDateAndTime(today + 1, hour, minute)
+            triggerMillis = JalaliCalendar.millisAtDateAndTime(today + 1, hour, minute, second)
         }
 
         scheduleAlarmInternal(
@@ -82,7 +96,11 @@ class ReminderScheduler(private val context: Context) {
             triggerMillis = triggerMillis,
             isDaily = true,
             hour = hour,
-            minute = minute
+            minute = minute,
+            second = second,
+            alarmSoundKey = alarmSoundKey,
+            alarmSoundUri = alarmSoundUri,
+            targetType = targetType
         )
         return "alarm_daily:$uniqueTag"
     }
@@ -92,12 +110,16 @@ class ReminderScheduler(private val context: Context) {
         notificationId: Int,
         title: String,
         message: String,
-        delayMillis: Long = 5 * 60 * 1000L
+        delayMillis: Long = 5 * 60 * 1000L,
+        alarmSoundKey: String = AlarmSoundOption.DEFAULT_ALARM.key,
+        alarmSoundUri: String? = null,
+        targetType: String = "CUSTOM"
     ): String {
         val triggerMillis = System.currentTimeMillis() + delayMillis.coerceAtLeast(10_000L)
         val cal = java.util.Calendar.getInstance().apply { timeInMillis = triggerMillis }
         val snoozeHour = cal.get(java.util.Calendar.HOUR_OF_DAY)
         val snoozeMinute = cal.get(java.util.Calendar.MINUTE)
+        val snoozeSecond = cal.get(java.util.Calendar.SECOND)
         val snoozeTag = if (uniqueTag.startsWith("snooze_")) uniqueTag else "snooze_$uniqueTag"
 
         scheduleAlarmInternal(
@@ -108,16 +130,18 @@ class ReminderScheduler(private val context: Context) {
             triggerMillis = triggerMillis,
             isDaily = false,
             hour = snoozeHour,
-            minute = snoozeMinute
+            minute = snoozeMinute,
+            second = snoozeSecond,
+            alarmSoundKey = alarmSoundKey,
+            alarmSoundUri = alarmSoundUri,
+            targetType = targetType
         )
         return "alarm_snooze:$snoozeTag"
     }
 
     fun cancelReminder(uniqueTag: String) {
         val am = alarmManager
-        val intent = Intent(appContext, AlarmReceiver::class.java).apply {
-            action = AlarmReceiver.ACTION_TRIGGER_REMINDER
-        }
+        val intent = buildAlarmReceiverIntent(uniqueTag)
         val pi = PendingIntent.getBroadcast(
             appContext,
             requestCodeForTag(uniqueTag),
@@ -128,6 +152,18 @@ class ReminderScheduler(private val context: Context) {
             am?.cancel(pi)
             pi.cancel()
         }
+        // Also cancel snooze variant if pending
+        val snoozeTag = if (uniqueTag.startsWith("snooze_")) uniqueTag else "snooze_$uniqueTag"
+        val snoozePi = PendingIntent.getBroadcast(
+            appContext,
+            requestCodeForTag(snoozeTag),
+            buildAlarmReceiverIntent(snoozeTag),
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (snoozePi != null) {
+            am?.cancel(snoozePi)
+            snoozePi.cancel()
+        }
         workManager?.cancelUniqueWork(uniqueTag)
         workManager?.cancelAllWorkByTag(uniqueTag)
     }
@@ -137,7 +173,7 @@ class ReminderScheduler(private val context: Context) {
             context = appContext,
             notificationId = 9999,
             title = "یادآور آزمایشی همراه تک1",
-            body = "سیستم اعلان‌های محلی و AlarmManager با موفقیت فعال است و سر ساعت یادآورها را نمایش می‌دهد."
+            body = "سیستم اعلان‌های محلی و AlarmManager فعال است و سر زمان تنظیم‌شده یادآورها را پخش می‌کند."
         )
     }
 
@@ -160,6 +196,13 @@ class ReminderScheduler(private val context: Context) {
         workManager?.enqueueUniqueWork(uniqueTag, ExistingWorkPolicy.KEEP, request)
     }
 
+    private fun buildAlarmReceiverIntent(uniqueTag: String): Intent {
+        return Intent(appContext, AlarmReceiver::class.java).apply {
+            action = AlarmReceiver.ACTION_TRIGGER_REMINDER
+            data = Uri.parse("tak1://alarm/$uniqueTag")
+        }
+    }
+
     private fun scheduleAlarmInternal(
         uniqueTag: String,
         notificationId: Int,
@@ -168,11 +211,14 @@ class ReminderScheduler(private val context: Context) {
         triggerMillis: Long,
         isDaily: Boolean,
         hour: Int,
-        minute: Int
+        minute: Int,
+        second: Int,
+        alarmSoundKey: String,
+        alarmSoundUri: String?,
+        targetType: String
     ) {
         val am = alarmManager ?: return
-        val intent = Intent(appContext, AlarmReceiver::class.java).apply {
-            action = AlarmReceiver.ACTION_TRIGGER_REMINDER
+        val intent = buildAlarmReceiverIntent(uniqueTag).apply {
             putExtra(AlarmReceiver.EXTRA_TITLE, title)
             putExtra(AlarmReceiver.EXTRA_MESSAGE, message)
             putExtra(AlarmReceiver.EXTRA_NOTIFICATION_ID, notificationId)
@@ -180,6 +226,10 @@ class ReminderScheduler(private val context: Context) {
             putExtra(AlarmReceiver.EXTRA_IS_DAILY, isDaily)
             putExtra(AlarmReceiver.EXTRA_HOUR, hour)
             putExtra(AlarmReceiver.EXTRA_MINUTE, minute)
+            putExtra(AlarmReceiver.EXTRA_SECOND, second)
+            putExtra(AlarmReceiver.EXTRA_SOUND_KEY, alarmSoundKey)
+            putExtra(AlarmReceiver.EXTRA_SOUND_URI, alarmSoundUri)
+            putExtra(AlarmReceiver.EXTRA_TARGET_TYPE, targetType)
         }
         val pendingIntent = PendingIntent.getBroadcast(
             appContext,

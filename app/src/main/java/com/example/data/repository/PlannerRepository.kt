@@ -288,6 +288,19 @@ class PlannerRepository(private val db: AppDatabase) {
         return reminderDao.insert(reminder)
     }
 
+    suspend fun replaceReminderForTargetIfNonCustom(reminder: ReminderEntity): Long {
+        if (!reminder.targetType.equals("CUSTOM", ignoreCase = true) && reminder.targetId > 0L) {
+            reminderDao.deleteForTarget(reminder.targetType, reminder.targetId)
+        }
+        return reminderDao.insert(reminder)
+    }
+
+    suspend fun updateReminderWorkToken(reminderId: Long, workToken: String) =
+        reminderDao.updateWorkToken(reminderId, workToken)
+
+    suspend fun setReminderEnabled(reminderId: Long, enabled: Boolean) =
+        reminderDao.setEnabled(reminderId, enabled)
+
     suspend fun removeReminderForTarget(targetType: String, targetId: Long) {
         reminderDao.deleteForTarget(targetType, targetId)
     }

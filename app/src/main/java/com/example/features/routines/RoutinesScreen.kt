@@ -17,14 +17,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Loop
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
@@ -33,8 +34,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,16 +47,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.components.ConfirmDeleteDialog
 import com.example.components.EmptyStateView
 import com.example.components.FormOutlinedInput
-import com.example.components.FormSelectorCard
 import com.example.components.GradientAddFab
-import com.example.components.PersianTimePickerDialog
 import com.example.components.SubScreenTopBar
+import com.example.components.Tak1ReminderSection
 import com.example.data.local.entity.RoutineEntity
 import com.example.data.local.entity.RoutineStepEntity
 import com.example.presentation.PlannerUiState
@@ -85,7 +84,10 @@ fun RoutinesScreen(
         description: String,
         hour: Int,
         minute: Int,
+        second: Int,
         reminderEnabled: Boolean,
+        alarmSoundKey: String,
+        alarmSoundUri: String?,
         steps: List<Pair<String, Int>>
     ) -> Unit,
     onAddStep: (Long, String, Int, Int) -> Unit,
@@ -98,6 +100,7 @@ fun RoutinesScreen(
     val today = JalaliCalendar.todayEpochDay()
 
     var showCreateDialog by remember { mutableStateOf(openCreateInitially) }
+    var editingRoutine by remember { mutableStateOf<RoutineEntity?>(null) }
     var routineToDelete by remember { mutableStateOf<RoutineEntity?>(null) }
     var addStepRoutineId by remember { mutableStateOf<Long?>(null) }
 
@@ -162,16 +165,24 @@ fun RoutinesScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "ساعت: ${PersianTextUtils.formatTime(routine.executionHour, routine.executionMinute, usePersianDigits)}",
+                                                text = "ساعت: ${PersianTextUtils.formatSmartExactTime(routine.executionHour, routine.executionMinute, routine.executionSecond, usePersianDigits)}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = TextSecondary
                                             )
                                             Text(
-                                                text = "• ${PersianTextUtils.formatInt(routine.completionCount, usePersianDigits)} بار تکمیل",
+                                                text = if (routine.reminderEnabled) "• زنگ فعال" else "• بدون زنگ",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (routine.reminderEnabled) SuccessGreen else TextMuted
+                                            )
+                                            Text(
+                                                text = "• ${PersianTextUtils.formatInt(routine.completionCount, usePersianDigits)} بار",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = accent.primary
                                             )
                                         }
+                                    }
+                                    IconButton(onClick = { editingRoutine = routine }) {
+                                        Icon(Icons.Filled.Edit, contentDescription = "ویرایش روتین", tint = TextSecondary)
                                     }
                                     IconButton(onClick = { addStepRoutineId = routine.id }) {
                                         Icon(Icons.Filled.Add, contentDescription = "افزودن مرحله", tint = accent.primary)
@@ -243,17 +254,26 @@ fun RoutinesScreen(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(start = 20.dp, bottom = 20.dp)
+                .testTag("add_routine_fab")
         )
     }
 
-    if (showCreateDialog) {
-        CreateRoutineDialog(
+    if (showCreateDialog || editingRoutine != null) {
+        val target = editingRoutine
+        RoutineFormDialog(
+            existingRoutine = target,
+            defaultAlarmSoundKey = state.preferences.defaultAlarmSoundKey,
+            defaultAlarmSoundUri = state.preferences.defaultAlarmSoundUri,
             usePersianDigits = usePersianDigits,
-            onSave = { title, desc, h, m, reminder, steps ->
-                onSaveRoutine(null, title, desc, h, m, reminder, steps)
+            onSave = { title, desc, h, m, s, reminder, soundKey, soundUri, steps ->
+                onSaveRoutine(target?.id, title, desc, h, m, s, reminder, soundKey, soundUri, steps)
                 showCreateDialog = false
+                editingRoutine = null
             },
-            onDismiss = { showCreateDialog = false }
+            onDismiss = {
+                showCreateDialog = false
+                editingRoutine = null
+            }
         )
     }
 
@@ -282,97 +302,141 @@ fun RoutinesScreen(
 }
 
 @Composable
-private fun CreateRoutineDialog(
+private fun RoutineFormDialog(
+    existingRoutine: RoutineEntity?,
+    defaultAlarmSoundKey: String,
+    defaultAlarmSoundUri: String?,
     usePersianDigits: Boolean,
-    onSave: (String, String, Int, Int, Boolean, List<Pair<String, Int>>) -> Unit,
+    onSave: (String, String, Int, Int, Int, Boolean, String, String?, List<Pair<String, Int>>) -> Unit,
     onDismiss: () -> Unit
 ) {
     val accent = LocalAccentTheme.current
-    var title by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var hour by remember { mutableIntStateOf(7) }
-    var minute by remember { mutableIntStateOf(30) }
-    var reminderEnabled by remember { mutableStateOf(true) }
+    var title by remember { mutableStateOf(existingRoutine?.title ?: "") }
+    var description by remember { mutableStateOf(existingRoutine?.description ?: "") }
+    var hour by remember { mutableIntStateOf(existingRoutine?.executionHour ?: 7) }
+    var minute by remember { mutableIntStateOf(existingRoutine?.executionMinute ?: 30) }
+    var second by remember { mutableIntStateOf(existingRoutine?.executionSecond ?: 0) }
+    var reminderEnabled by remember { mutableStateOf(existingRoutine?.reminderEnabled ?: true) }
+    var alarmSoundKey by remember { mutableStateOf(existingRoutine?.alarmSoundKey ?: defaultAlarmSoundKey) }
+    var alarmSoundUri by remember { mutableStateOf(existingRoutine?.alarmSoundUri ?: defaultAlarmSoundUri) }
     var newStepText by remember { mutableStateOf("") }
     val steps = remember { mutableStateListOf<Pair<String, Int>>() }
-    var showTimePicker by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = DarkSurfaceElevated,
-        title = { Text("ساخت روتین شخصی", color = TextPrimary, fontWeight = FontWeight.Bold) },
+        title = {
+            Text(
+                text = if (existingRoutine == null) "ساخت روتین شخصی" else "ویرایش روتین",
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                FormOutlinedInput(value = title, onValueChange = { title = it }, label = "نام روتین", placeholder = "مثلاً: روتین صبحگاهی")
-                FormOutlinedInput(value = description, onValueChange = { description = it }, label = "توضیح کوتاه")
-
-                FormSelectorCard(
-                    icon = Icons.Filled.AccessTime,
-                    label = "ساعت اجرا",
-                    pillText = PersianTextUtils.formatTime(hour, minute, usePersianDigits),
-                    onClick = { showTimePicker = true }
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FormOutlinedInput(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = "نام روتین",
+                    placeholder = "مثلاً: روتین صبحگاهی",
+                    testTag = "routine_title_input"
+                )
+                FormOutlinedInput(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = "توضیح کوتاه",
+                    testTag = "routine_description_input"
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Alarm, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("یادآور روزانه", color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Switch(
-                        checked = reminderEnabled,
-                        onCheckedChange = { reminderEnabled = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = accent.primary, checkedTrackColor = accent.pillBg)
-                    )
-                }
+                Tak1ReminderSection(
+                    testTagPrefix = "routine",
+                    selectorCardTestTag = "routine_reminder_selector",
+                    reminderEnabled = reminderEnabled,
+                    onReminderEnabledChange = { reminderEnabled = it },
+                    reminderHour = hour,
+                    reminderMinute = minute,
+                    reminderSecond = second,
+                    onExactTimeChange = { h, m, s, _ ->
+                        hour = h
+                        minute = m
+                        second = s
+                    },
+                    reminderEpochDay = JalaliCalendar.todayEpochDay(),
+                    onEpochDayChange = {},
+                    isRepeatingDaily = true,
+                    onRepeatingDailyChange = null,
+                    showDateSelector = false,
+                    alarmSoundKey = alarmSoundKey,
+                    alarmSoundUri = alarmSoundUri,
+                    onAlarmSoundChange = { key, uri ->
+                        alarmSoundKey = key
+                        alarmSoundUri = uri
+                    },
+                    usePersianDigits = usePersianDigits,
+                    itemTitlePreview = title
+                )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        FormOutlinedInput(value = newStepText, onValueChange = { newStepText = it }, label = "مرحله جدید")
-                    }
-                    Surface(
-                        onClick = {
-                            if (newStepText.isNotBlank()) {
-                                steps.add(newStepText.trim() to 10)
-                                newStepText = ""
-                            }
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        color = accent.primary,
-                        modifier = Modifier.size(48.dp)
+                if (existingRoutine == null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Add, contentDescription = "افزودن مرحله", tint = Color.White)
+                        Box(modifier = Modifier.weight(1f)) {
+                            FormOutlinedInput(value = newStepText, onValueChange = { newStepText = it }, label = "مرحله جدید")
+                        }
+                        Surface(
+                            onClick = {
+                                if (newStepText.isNotBlank()) {
+                                    steps.add(newStepText.trim() to 10)
+                                    newStepText = ""
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = accent.primary,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Add, contentDescription = "افزودن مرحله", tint = Color.White)
+                            }
                         }
                     }
-                }
 
-                steps.forEachIndexed { idx, (stepName, mins) ->
-                    Text(
-                        text = "${PersianTextUtils.formatInt(idx + 1, usePersianDigits)}. $stepName (${PersianTextUtils.formatInt(mins, usePersianDigits)} دقیقه)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
+                    steps.forEachIndexed { idx, (stepName, mins) ->
+                        Text(
+                            text = "${PersianTextUtils.formatInt(idx + 1, usePersianDigits)}. $stepName (${PersianTextUtils.formatInt(mins, usePersianDigits)} دقیقه)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                if (title.isBlank()) return@TextButton
-                if (newStepText.isNotBlank()) {
-                    steps.add(newStepText.trim() to 10)
-                    newStepText = ""
-                }
-                onSave(title.trim(), description, hour, minute, reminderEnabled, steps.toList())
-            }) {
+            TextButton(
+                onClick = {
+                    if (title.isBlank()) return@TextButton
+                    if (newStepText.isNotBlank()) {
+                        steps.add(newStepText.trim() to 10)
+                        newStepText = ""
+                    }
+                    onSave(
+                        title.trim(),
+                        description,
+                        hour,
+                        minute,
+                        second,
+                        reminderEnabled,
+                        alarmSoundKey,
+                        alarmSoundUri,
+                        steps.toList()
+                    )
+                },
+                modifier = Modifier.testTag("routine_save_button")
+            ) {
                 Text("ثبت روتین", color = accent.primary, fontWeight = FontWeight.Bold)
             }
         },
@@ -382,20 +446,6 @@ private fun CreateRoutineDialog(
             }
         }
     )
-
-    if (showTimePicker) {
-        PersianTimePickerDialog(
-            initialHour = hour,
-            initialMinute = minute,
-            usePersianDigits = usePersianDigits,
-            onTimeSelected = { h, m ->
-                hour = h
-                minute = m
-                showTimePicker = false
-            },
-            onDismiss = { showTimePicker = false }
-        )
-    }
 }
 
 @Composable

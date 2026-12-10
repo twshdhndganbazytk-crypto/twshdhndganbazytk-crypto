@@ -5,14 +5,17 @@ import com.example.data.local.entity.IdempotencyRecordEntity
 import com.example.data.local.entity.ReminderEntity
 import com.example.data.repository.PlannerRepository
 import com.example.domain.PriorityLevel
+import com.example.domain.assistant.action.PersianNumberAndDateParser
 import com.example.notifications.ReminderScheduler
+import com.example.notifications.Tak1AlarmCoordinator
 import com.example.utilities.JalaliCalendar
 import com.example.utilities.PersianTextUtils
 import org.json.JSONObject
 
 class TaskManagementEngine(
     private val repository: PlannerRepository,
-    private val reminderScheduler: ReminderScheduler? = null
+    private val reminderScheduler: ReminderScheduler? = null,
+    private val alarmCoordinator: Tak1AlarmCoordinator? = null
 ) {
 
     suspend fun createTask(
@@ -50,9 +53,29 @@ class TaskManagementEngine(
             ?.takeIf { it >= 0L }
             ?: inferDayOffset(normalized)
 
+        val parsedMsgTime = PersianNumberAndDateParser.parseTimeExpression(normalized)
+        if (parsedMsgTime?.isInvalidOver24 == true) {
+            return ToolExecutionResult(
+                executed = false,
+                actionTag = null,
+                summaryText = "ساعت واردشده در قالب ۲۴ ساعته نامعتبر است (بازه مجاز ۰۰:۰۰ تا ۲۳:۵۹). لطفاً ساعت صحیح را وارد کنید."
+            )
+        }
+        val paramTimeStr = params?.optString("time", "")?.takeIf { it.isNotBlank() }
+        val parsedParamTime = paramTimeStr?.let { PersianNumberAndDateParser.parseTimeExpression(it) }
+        if (parsedParamTime?.isInvalidOver24 == true) {
+            return ToolExecutionResult(
+                executed = false,
+                actionTag = null,
+                summaryText = "ساعت واردشده در قالب ۲۴ ساعته نامعتبر است (بازه مجاز ۰۰:۰۰ تا ۲۳:۵۹)."
+            )
+        }
+
         val targetDay = today + daysFromNow
-        val timeMinutes = parseTimeToMinutes(params?.optString("time", "")?.takeIf { it.isNotBlank() })
-            ?: inferTimeMinutes(normalized)
+        val resolvedHour = parsedParamTime?.hour ?: parsedMsgTime?.hour ?: parseTimeToMinutes(paramTimeStr)?.div(60)
+        val resolvedMin = if (parsedParamTime?.hour != null) (parsedParamTime.minute ?: 0) else parsedMsgTime?.minute ?: parseTimeToMinutes(paramTimeStr)?.rem(60)
+        val resolvedSec = parsedParamTime?.second ?: parsedMsgTime?.second ?: 0
+        val timeMinutes = resolvedHour?.let { it * 60 + (resolvedMin ?: 0) }
 
         // Duplicate Task Prevention Guard (Section 14)
         val existingDayTasks = repository.getActivitiesForDayOnce(targetDay)
@@ -85,6 +108,7 @@ class TaskManagementEngine(
 
         val remHour = timeMinutes?.div(60) ?: 9
         val remMin = timeMinutes?.rem(60) ?: 0
+        val remSec = resolvedSec.coerceIn(0, 59)
 
         val id = repository.saveActivity(
             ActivityTaskEntity(
@@ -97,7 +121,9 @@ class TaskManagementEngine(
                 priority = priority,
                 reminderEnabled = wantsReminder,
                 reminderHour = remHour,
-                reminderMinute = remMin
+                reminderMinute = remMin,
+                reminderSecond = remSec,
+                reminderEpochDay = if (wantsReminder) targetDay else null
             )
         )
 
@@ -110,28 +136,34 @@ class TaskManagementEngine(
             )
 
         if (wantsReminder) {
-            repository.replaceReminderForTarget(
-                ReminderEntity(
-                    targetType = "ACTIVITY",
-                    targetId = verified.id,
-                    title = "یادآور فعالیت: ${verified.title}",
+            if (alarmCoordinator != null) {
+                alarmCoordinator.scheduleActivityReminder(verified)
+            } else {
+                repository.replaceReminderForTarget(
+                    ReminderEntity(
+                        targetType = "ACTIVITY",
+                        targetId = verified.id,
+                        title = verified.title,
+                        message = "زمان انجام «${verified.title}» فرا رسید.",
+                        hour = remHour,
+                        minute = remMin,
+                        second = remSec,
+                        epochDay = targetDay,
+                        isRepeatingDaily = false,
+                        isEnabled = true
+                    )
+                )
+                reminderScheduler?.scheduleOneTimeReminder(
+                    uniqueTag = "activity_${verified.id}",
+                    notificationId = (30_000 + verified.id).toInt(),
+                    title = verified.title,
                     message = "زمان انجام «${verified.title}» فرا رسید.",
+                    epochDay = targetDay,
                     hour = remHour,
                     minute = remMin,
-                    epochDay = targetDay,
-                    isRepeatingDaily = false,
-                    isEnabled = true
+                    second = remSec
                 )
-            )
-            reminderScheduler?.scheduleOneTimeReminder(
-                uniqueTag = "activity_${verified.id}",
-                notificationId = (30_000 + verified.id).toInt(),
-                title = "یادآور فعالیت: ${verified.title}",
-                message = "زمان انجام «${verified.title}» فرا رسید.",
-                epochDay = targetDay,
-                hour = remHour,
-                minute = remMin
-            )
+            }
         }
 
         val dayLabel = when (daysFromNow) {
@@ -179,10 +211,23 @@ class TaskManagementEngine(
             )
 
         val norm = PersianTextUtils.toEnglishDigits(userMessage)
+        val parsedMsgTime = PersianNumberAndDateParser.parseTimeExpression(norm)
+        if (parsedMsgTime?.isInvalidOver24 == true) {
+            return ToolExecutionResult(
+                executed = false,
+                actionTag = null,
+                summaryText = "ساعت واردشده در قالب ۲۴ ساعته نامعتبر است (بازه مجاز ۰۰:۰۰ تا ۲۳:۵۹)."
+            )
+        }
+        val paramTimeStr = params?.optString("time", "")?.takeIf { it.isNotBlank() }
+        val parsedParamTime = paramTimeStr?.let { PersianNumberAndDateParser.parseTimeExpression(it) }
         val newTitle = params?.optString("newTitle", "")?.trim()?.takeIf { it.isNotBlank() } ?: task.title
-        val newTime = parseTimeToMinutes(params?.optString("time", "")?.takeIf { it.isNotBlank() })
+        val newTime = parsedParamTime?.hour?.let { it * 60 + (parsedParamTime.minute ?: 0) }
+            ?: parseTimeToMinutes(paramTimeStr)
+            ?: parsedMsgTime?.hour?.let { it * 60 + (parsedMsgTime.minute ?: 0) }
             ?: inferTimeMinutes(norm)
             ?: task.startTimeMinutes
+        val newSecond = parsedParamTime?.second ?: parsedMsgTime?.second ?: task.reminderSecond
         val newDay = params?.takeIf { it.has("daysFromNow") && !it.isNull("daysFromNow") }
             ?.optLong("daysFromNow", -1L)
             ?.takeIf { it >= 0L }
@@ -210,37 +255,45 @@ class TaskManagementEngine(
                 priority = newPriority,
                 reminderEnabled = updatedReminderEnabled,
                 reminderHour = remHour,
-                reminderMinute = remMin
+                reminderMinute = remMin,
+                reminderSecond = newSecond,
+                reminderEpochDay = if (updatedReminderEnabled) newDay else task.reminderEpochDay
             )
         )
         val verified = repository.getActivityById(task.id)
             ?: return ToolExecutionResult(false, null, "به‌روزرسانی وظیفه در پایگاه‌داده تأیید نشد.")
 
-        val tag = "activity_${verified.id}"
-        reminderScheduler?.cancelReminder(tag)
-        if (verified.reminderEnabled && !verified.isCompleted) {
-            repository.replaceReminderForTarget(
-                ReminderEntity(
-                    targetType = "ACTIVITY",
-                    targetId = verified.id,
-                    title = "یادآور فعالیت: ${verified.title}",
+        if (alarmCoordinator != null) {
+            alarmCoordinator.scheduleActivityReminder(verified)
+        } else {
+            val tag = "activity_${verified.id}"
+            reminderScheduler?.cancelReminder(tag)
+            if (verified.reminderEnabled && !verified.isCompleted) {
+                repository.replaceReminderForTarget(
+                    ReminderEntity(
+                        targetType = "ACTIVITY",
+                        targetId = verified.id,
+                        title = verified.title,
+                        message = "زمان انجام «${verified.title}» فرا رسید.",
+                        hour = verified.reminderHour,
+                        minute = verified.reminderMinute,
+                        second = verified.reminderSecond,
+                        epochDay = verified.dateEpochDay,
+                        isRepeatingDaily = false,
+                        isEnabled = true
+                    )
+                )
+                reminderScheduler?.scheduleOneTimeReminder(
+                    uniqueTag = tag,
+                    notificationId = (30_000 + verified.id).toInt(),
+                    title = verified.title,
                     message = "زمان انجام «${verified.title}» فرا رسید.",
+                    epochDay = verified.dateEpochDay,
                     hour = verified.reminderHour,
                     minute = verified.reminderMinute,
-                    epochDay = verified.dateEpochDay,
-                    isRepeatingDaily = false,
-                    isEnabled = true
+                    second = verified.reminderSecond
                 )
-            )
-            reminderScheduler?.scheduleOneTimeReminder(
-                uniqueTag = tag,
-                notificationId = (30_000 + verified.id).toInt(),
-                title = "یادآور فعالیت: ${verified.title}",
-                message = "زمان انجام «${verified.title}» فرا رسید.",
-                epochDay = verified.dateEpochDay,
-                hour = verified.reminderHour,
-                minute = verified.reminderMinute
-            )
+            }
         }
 
         val dateLabel = JalaliCalendar.epochDayToJalali(verified.dateEpochDay).formatShort(true)
@@ -282,8 +335,12 @@ class TaskManagementEngine(
         if (verified?.isCompleted != true) {
             return ToolExecutionResult(false, null, "تغییر وضعیت انجام وظیفه در پایگاه‌داده تأیید نشد.")
         }
-        reminderScheduler?.cancelReminder("activity_${verified.id}")
-        repository.removeReminderForTarget("ACTIVITY", verified.id)
+        if (alarmCoordinator != null) {
+            alarmCoordinator.cancelForTarget(Tak1AlarmCoordinator.TARGET_ACTIVITY, verified.id)
+        } else {
+            reminderScheduler?.cancelReminder("activity_${verified.id}")
+            repository.removeReminderForTarget("ACTIVITY", verified.id)
+        }
 
         val summary = "وظیفه **«${verified.title}»** با موفقیت به عنوان انجام‌شده در پایگاه‌داده ثبت شد."
         if (!idempotencyKey.isNullOrBlank()) {
@@ -369,7 +426,12 @@ class TaskManagementEngine(
                 summaryText = "این وظیفه قبلاً حذف شده یا دیگر در برنامه وجود ندارد."
             )
 
-        reminderScheduler?.cancelReminder("activity_${task.id}")
+        if (alarmCoordinator != null) {
+            alarmCoordinator.cancelForTarget(Tak1AlarmCoordinator.TARGET_ACTIVITY, task.id)
+        } else {
+            reminderScheduler?.cancelReminder("activity_${task.id}")
+            repository.removeReminderForTarget("ACTIVITY", task.id)
+        }
         repository.deleteActivity(task)
         val verifiedGone = repository.getActivityById(taskId) == null
         if (!verifiedGone) {

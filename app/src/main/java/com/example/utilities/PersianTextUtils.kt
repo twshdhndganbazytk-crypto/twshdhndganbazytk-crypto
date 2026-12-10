@@ -36,6 +36,31 @@ object PersianTextUtils {
         return toPersianDigits(raw, usePersianDigits)
     }
 
+    fun formatTimeWithSeconds(
+        hour: Int,
+        minute: Int,
+        second: Int = 0,
+        usePersianDigits: Boolean = true
+    ): String {
+        val raw = "%02d:%02d:%02d".format(
+            hour.coerceIn(0, 23),
+            minute.coerceIn(0, 59),
+            second.coerceIn(0, 59)
+        )
+        return toPersianDigits(raw, usePersianDigits)
+    }
+
+    fun formatSmartExactTime(
+        hour: Int,
+        minute: Int,
+        second: Int = 0,
+        usePersianDigits: Boolean = true
+    ): String = if (second.coerceIn(0, 59) > 0) {
+        formatTimeWithSeconds(hour, minute, second, usePersianDigits)
+    } else {
+        formatTime(hour, minute, usePersianDigits)
+    }
+
     fun formatTimeFromMinutes(totalMinutes: Int, usePersianDigits: Boolean = true): String {
         val h = (totalMinutes / 60).coerceIn(0, 23)
         val m = (totalMinutes % 60).coerceIn(0, 59)

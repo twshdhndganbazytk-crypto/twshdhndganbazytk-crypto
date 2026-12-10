@@ -6,6 +6,7 @@ import com.example.data.local.entity.ReminderEntity
 import com.example.data.repository.PlannerRepository
 import com.example.domain.PriorityLevel
 import com.example.domain.assistant.action.PersianNumberAndDateParser
+import com.example.notifications.AlarmPermissionStatus
 import com.example.notifications.ReminderScheduler
 import com.example.notifications.Tak1AlarmCoordinator
 import com.example.utilities.JalaliCalendar
@@ -135,10 +136,25 @@ class TaskManagementEngine(
                 summaryText = "ذخیره فعالیت در پایگاه‌داده تأیید نشد. لطفاً دوباره امتحان کن."
             )
 
+        var exactScheduled = false
+        var permStatus: AlarmPermissionStatus? = alarmCoordinator?.inspectPermissions() ?: reminderScheduler?.inspectPermissions()
         if (wantsReminder) {
             if (alarmCoordinator != null) {
-                alarmCoordinator.scheduleActivityReminder(verified)
+                val outcome = alarmCoordinator.scheduleActivityReminder(verified)
+                exactScheduled = outcome?.usedExactAlarm ?: false
+                permStatus = outcome?.permissionStatus ?: permStatus
             } else {
+                val dispatch = reminderScheduler?.scheduleOneTimeReminderWithStatus(
+                    uniqueTag = "activity_${verified.id}",
+                    notificationId = (30_000 + verified.id).toInt(),
+                    title = verified.title,
+                    message = "زمان انجام «${verified.title}» فرا رسید.",
+                    epochDay = targetDay,
+                    hour = remHour,
+                    minute = remMin,
+                    second = remSec
+                )
+                exactScheduled = dispatch?.usedExactAlarm ?: false
                 repository.replaceReminderForTarget(
                     ReminderEntity(
                         targetType = "ACTIVITY",
@@ -150,18 +166,9 @@ class TaskManagementEngine(
                         second = remSec,
                         epochDay = targetDay,
                         isRepeatingDaily = false,
-                        isEnabled = true
+                        isEnabled = true,
+                        workRequestUuid = dispatch?.workToken
                     )
-                )
-                reminderScheduler?.scheduleOneTimeReminder(
-                    uniqueTag = "activity_${verified.id}",
-                    notificationId = (30_000 + verified.id).toInt(),
-                    title = verified.title,
-                    message = "زمان انجام «${verified.title}» فرا رسید.",
-                    epochDay = targetDay,
-                    hour = remHour,
-                    minute = remMin,
-                    second = remSec
                 )
             }
         }
@@ -174,7 +181,8 @@ class TaskManagementEngine(
         }
         val timeLabel = timeMinutes?.let { " در ساعت ${PersianTextUtils.formatTimeFromMinutes(it)}" } ?: ""
         val reminderNote = if (wantsReminder) " همراه با یادآور" else ""
-        val summary = "وظیفه **«${verified.title}»** برای $dayLabel$timeLabel$reminderNote در پایگاه‌داده ثبت و تأیید شد (شناسه ${PersianTextUtils.formatInt(verified.id.toInt())})."
+        val permissionNote = if (wantsReminder) buildAlarmNotice(exactScheduled, permStatus) else ""
+        val summary = "وظیفه **«${verified.title}»** برای $dayLabel$timeLabel$reminderNote در پایگاه‌داده ثبت و تأیید شد (شناسه ${PersianTextUtils.formatInt(verified.id.toInt())}).$permissionNote"
 
         reminderScheduler?.sendRegistrationNotification(
             itemType = "فعالیت",
@@ -263,12 +271,28 @@ class TaskManagementEngine(
         val verified = repository.getActivityById(task.id)
             ?: return ToolExecutionResult(false, null, "به‌روزرسانی وظیفه در پایگاه‌داده تأیید نشد.")
 
+        val reminderActive = verified.reminderEnabled && !verified.isCompleted
+        var exactScheduled = false
+        var permStatus: AlarmPermissionStatus? = alarmCoordinator?.inspectPermissions() ?: reminderScheduler?.inspectPermissions()
         if (alarmCoordinator != null) {
-            alarmCoordinator.scheduleActivityReminder(verified)
+            val outcome = alarmCoordinator.scheduleActivityReminder(verified)
+            exactScheduled = outcome?.usedExactAlarm ?: false
+            permStatus = outcome?.permissionStatus ?: permStatus
         } else {
             val tag = "activity_${verified.id}"
             reminderScheduler?.cancelReminder(tag)
-            if (verified.reminderEnabled && !verified.isCompleted) {
+            if (reminderActive) {
+                val dispatch = reminderScheduler?.scheduleOneTimeReminderWithStatus(
+                    uniqueTag = tag,
+                    notificationId = (30_000 + verified.id).toInt(),
+                    title = verified.title,
+                    message = "زمان انجام «${verified.title}» فرا رسید.",
+                    epochDay = verified.dateEpochDay,
+                    hour = verified.reminderHour,
+                    minute = verified.reminderMinute,
+                    second = verified.reminderSecond
+                )
+                exactScheduled = dispatch?.usedExactAlarm ?: false
                 repository.replaceReminderForTarget(
                     ReminderEntity(
                         targetType = "ACTIVITY",
@@ -280,18 +304,9 @@ class TaskManagementEngine(
                         second = verified.reminderSecond,
                         epochDay = verified.dateEpochDay,
                         isRepeatingDaily = false,
-                        isEnabled = true
+                        isEnabled = true,
+                        workRequestUuid = dispatch?.workToken
                     )
-                )
-                reminderScheduler?.scheduleOneTimeReminder(
-                    uniqueTag = tag,
-                    notificationId = (30_000 + verified.id).toInt(),
-                    title = verified.title,
-                    message = "زمان انجام «${verified.title}» فرا رسید.",
-                    epochDay = verified.dateEpochDay,
-                    hour = verified.reminderHour,
-                    minute = verified.reminderMinute,
-                    second = verified.reminderSecond
                 )
             }
         }
@@ -303,12 +318,25 @@ class TaskManagementEngine(
             title = verified.title,
             details = "برای $dateLabel$timeDesc"
         )
+        val permissionNote = if (reminderActive) buildAlarmNotice(exactScheduled, permStatus) else ""
         return ToolExecutionResult(
             executed = true,
             actionTag = "TASK_UPDATED",
-            summaryText = "وظیفه **«${verified.title}»** برای تاریخ $dateLabel$timeDesc به‌روزرسانی و تأیید شد.",
+            summaryText = "وظیفه **«${verified.title}»** برای تاریخ $dateLabel$timeDesc به‌روزرسانی و تأیید شد.$permissionNote",
             createdEntityId = verified.id
         )
+    }
+
+    private fun buildAlarmNotice(exactScheduled: Boolean, status: AlarmPermissionStatus?): String {
+        val missing = buildList {
+            if (status != null && !status.notificationsAllowed) add("مجوز نمایش اعلان (POST_NOTIFICATIONS)")
+            if ((status != null && !status.exactAlarmAllowed) || !exactScheduled) add("مجوز آلارم دقیق (SCHEDULE_EXACT_ALARM)")
+        }
+        return if (missing.isEmpty()) {
+            ""
+        } else {
+            "\n\nتوجه: زمان‌بندی زنگ دقیق در AlarmManager به‌دلیل نبود ${missing.joinToString(" و ")} انجام نشد؛ فعالیت در Room ذخیره شد و پس از فعال‌سازی مجوزها در تنظیمات گوشی عمل خواهد کرد."
+        }
     }
 
     suspend fun completeTask(

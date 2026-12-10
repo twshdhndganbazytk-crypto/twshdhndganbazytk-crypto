@@ -34,6 +34,7 @@ import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.ReminderEntity
 import com.example.data.local.entity.RoutineEntity
 import com.example.data.preferences.UserPreferences
+import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.PlannerRepository
 import com.example.data.repository.RoomConversationHistoryRepository
 import com.example.domain.assistant.AIEngine
@@ -66,12 +67,17 @@ import com.example.notifications.AlarmSoundService
 import com.example.notifications.BootReceiver
 import com.example.notifications.ReminderScheduler
 import com.example.notifications.Tak1AlarmCoordinator
+import com.example.presentation.ActionFeedback
+import com.example.presentation.PlannerViewModel
 import com.example.ui.theme.PlanYarTheme
 import com.example.utilities.JalaliCalendar
 import com.example.utilities.ServiceAvailabilityProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -654,33 +660,26 @@ class Tak1UniversalAlarmSystemTest {
         AlarmReceiver().onReceive(context, triggerIntent)
 
         val appShadow = Shadows.shadowOf(context.applicationContext as Application)
-        var earlyNotif: Notification? = null
+        var capturedServiceIntent: Intent? = null
         repeat(80) {
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            earlyNotif = shadowNotifManager.getNotification(51_234)
-            if (earlyNotif != null && shadowAlarm.scheduledAlarms.isNotEmpty()) return@repeat
+            if (capturedServiceIntent == null) {
+                capturedServiceIntent = appShadow.nextStartedService
+            }
+            if (capturedServiceIntent != null && shadowAlarm.scheduledAlarms.isNotEmpty()) return@repeat
             delay(25)
         }
-        assertNotNull("Expected AlarmReceiver to post CATEGORY_ALARM notification", earlyNotif)
-        assertEquals(Notification.CATEGORY_ALARM, earlyNotif!!.category)
-        assertEquals("جلسه مهم فردا", earlyNotif!!.extras.getString(Notification.EXTRA_TITLE))
+        assertNotNull("Expected AlarmReceiver to start AlarmSoundService directly", capturedServiceIntent)
+        assertEquals(AlarmSoundService::class.java.name, capturedServiceIntent!!.component?.className)
+        assertEquals("جلسه مهم فردا", capturedServiceIntent!!.getStringExtra(AlarmSoundService.EXTRA_TITLE))
+        assertEquals(51_234, capturedServiceIntent!!.getIntExtra(AlarmSoundService.EXTRA_NOTIFICATION_ID, -1))
         assertTrue(
             shadowAlarm.scheduledAlarms.any {
                 Shadows.shadowOf(it.operation).savedIntent.data?.toString() == "tak1://alarm/reminder_1234"
             }
         )
 
-        // Drive AlarmSoundService (preferring captured started service intent if Robolectric Shadow recorded it)
-        val serviceIntent = appShadow.nextStartedService ?: Intent(context, AlarmSoundService::class.java).apply {
-            putExtra(AlarmSoundService.EXTRA_TITLE, "جلسه مهم فردا")
-            putExtra(AlarmSoundService.EXTRA_MESSAGE, "زمان انجام یادآوری «جلسه مهم فردا» فرا رسیده است.")
-            putExtra(AlarmSoundService.EXTRA_NOTIFICATION_ID, 51_234)
-            putExtra(AlarmSoundService.EXTRA_UNIQUE_TAG, "reminder_1234")
-            putExtra(AlarmSoundService.EXTRA_HOUR, 9)
-            putExtra(AlarmSoundService.EXTRA_MINUTE, 15)
-            putExtra(AlarmSoundService.EXTRA_SECOND, 30)
-            putExtra(AlarmSoundService.EXTRA_SOUND_KEY, AlarmSoundOption.DEFAULT_ALARM.key)
-        }
+        val serviceIntent = capturedServiceIntent!!
         val serviceController = Robolectric.buildService(AlarmSoundService::class.java, serviceIntent)
             .create()
         serviceController.startCommand(0, 1)
@@ -772,7 +771,9 @@ class Tak1UniversalAlarmSystemTest {
             Intent.ACTION_BOOT_COMPLETED,
             "android.intent.action.QUICKBOOT_POWERON",
             Intent.ACTION_TIMEZONE_CHANGED,
-            Intent.ACTION_DATE_CHANGED
+            Intent.ACTION_DATE_CHANGED,
+            Intent.ACTION_TIME_CHANGED,
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
         ).forEach { action ->
             BootReceiver().onReceive(context, Intent(action))
             repeat(30) {
@@ -914,5 +915,119 @@ class Tak1UniversalAlarmSystemTest {
         val r7 = conversationEngine.processMessage("ساعت ۸ زنگ بگذار")
         assertTrue(r7.text.isNotBlank())
         assertEquals(countBeforeInvalid, db.reminderDao().getAllOnce().size)
+    }
+
+    @Test
+    fun offlineAiPrompts_motaleZabanAt1330AndTomorrow0130_persistInRoomAndScheduleRealAlarm() = runBlocking {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val shadowAlarm = Shadows.shadowOf(alarmManager)
+        val today = JalaliCalendar.todayEpochDay()
+
+        val resp1 = conversationEngine.processMessage("ساعت ۱۳:۳۰ یادآوری کن مطالعه زبان")
+        assertTrue(resp1.text.isNotBlank())
+        val saved1330 = db.reminderDao().getAllOnce().firstOrNull {
+            it.hour == 13 && it.minute == 30 && it.title.contains("مطالعه زبان")
+        }
+        assertNotNull("Expected 'مطالعه زبان' at 13:30 saved in Room", saved1330)
+        assertTrue(
+            shadowAlarm.scheduledAlarms.any {
+                Shadows.shadowOf(it.operation).savedIntent.data?.toString() == "tak1://alarm/reminder_${saved1330!!.id}"
+            }
+        )
+
+        val resp2 = conversationEngine.processMessage("فردا ساعت ۱:۳۰ یادآوری کن مطالعه کنم.")
+        assertTrue(resp2.text.isNotBlank())
+        val savedTomorrow0130 = db.reminderDao().getAllOnce().firstOrNull {
+            it.hour == 1 && it.minute == 30 && it.epochDay == today + 1L && it.title.contains("مطالعه")
+        }
+        assertNotNull("Expected tomorrow 01:30 'مطالعه' reminder saved in Room", savedTomorrow0130)
+        assertTrue(
+            shadowAlarm.scheduledAlarms.any {
+                Shadows.shadowOf(it.operation).savedIntent.data?.toString() == "tak1://alarm/reminder_${savedTomorrow0130!!.id}"
+            }
+        )
+    }
+
+    @Test
+    fun missingNotificationPermission_neverClaimsExactAlarmSuccessInToolRouterOrViewModel() = runBlocking {
+        Shadows.shadowOf(context.applicationContext as Application)
+            .denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+
+        val toolRes = toolRouter.executeAction(
+            "CREATE_REMINDER",
+            mapOf(
+                "title" to "داروی شب",
+                "hour" to 22,
+                "minute" to 0,
+                "days_offset" to 1
+            )
+        )
+        assertTrue(toolRes.executed)
+        assertTrue(
+            "Expected missing POST_NOTIFICATIONS notice, got: ${toolRes.summaryText}",
+            toolRes.summaryText.contains("POST_NOTIFICATIONS")
+        )
+        assertFalse(
+            "Must NOT falsely claim exact scheduling succeeded when POST_NOTIFICATIONS is denied",
+            toolRes.summaryText.contains("در AlarmManager به‌صورت دقیق زمان‌بندی شد")
+        )
+
+        val prefsRepo = UserPreferencesRepository(context)
+        val fakeAvailability = object : ServiceAvailabilityProvider {
+            override val isAvailable: StateFlow<Boolean> = MutableStateFlow(false)
+            override fun refresh(): Boolean = false
+        }
+        val vm = PlannerViewModel(
+            repository = repository,
+            preferencesRepository = prefsRepo,
+            reminderScheduler = reminderScheduler,
+            conversationEngine = conversationEngine,
+            availabilityProvider = fakeAvailability,
+            appContext = context,
+            alarmCoordinator = alarmCoordinator
+        )
+        var capturedFeedback: ActionFeedback? = null
+        val collectorJob = CoroutineScope(Dispatchers.Unconfined).launch {
+            vm.feedback.collect { fb ->
+                if (capturedFeedback == null) {
+                    capturedFeedback = fb
+                }
+            }
+        }
+        val futureDay = JalaliCalendar.todayEpochDay() + 1L
+        var onSavedCalled = false
+        vm.saveActivity(
+            activityId = null,
+            title = "مطالعه زبان",
+            description = "",
+            categoryId = null,
+            goalId = null,
+            dateEpochDay = futureDay,
+            startTimeMinutes = 13 * 60 + 30,
+            durationMinutes = 30,
+            priority = 2,
+            reminderEnabled = true,
+            reminderHour = 13,
+            reminderMinute = 30,
+            reminderSecond = 0,
+            reminderEpochDay = futureDay,
+            onSaved = { onSavedCalled = true }
+        )
+        repeat(80) {
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (capturedFeedback != null && onSavedCalled) return@repeat
+            delay(25)
+        }
+        collectorJob.cancel()
+
+        assertTrue("Expected activity saved locally in Room even without permission", onSavedCalled)
+        assertTrue(
+            "Expected ActionFeedback.Error when POST_NOTIFICATIONS is denied, got: $capturedFeedback",
+            capturedFeedback is ActionFeedback.Error
+        )
+        val errMsg = (capturedFeedback as ActionFeedback.Error).message
+        assertTrue(errMsg.contains("POST_NOTIFICATIONS"))
+        assertTrue(db.activityDao().getAllOnce().any { it.title == "مطالعه زبان" && it.reminderEnabled })
+        assertTrue(db.reminderDao().getAllOnce().any { it.title == "مطالعه زبان" && it.hour == 13 && it.minute == 30 })
     }
 }

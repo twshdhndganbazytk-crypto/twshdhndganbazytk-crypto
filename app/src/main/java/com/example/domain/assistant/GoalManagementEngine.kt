@@ -9,6 +9,7 @@ import com.example.data.repository.PlannerRepository
 import com.example.domain.assistant.action.ActionCardPayloadCodec
 import com.example.domain.assistant.action.AssistantModule
 import com.example.domain.assistant.action.PersianNumberAndDateParser
+import com.example.notifications.AlarmPermissionStatus
 import com.example.notifications.ReminderScheduler
 import com.example.notifications.Tak1AlarmCoordinator
 import com.example.utilities.JalaliCalendar
@@ -135,10 +136,24 @@ class GoalManagementEngine(
         val verified = repository.getGoalById(id)
             ?: return ToolExecutionResult(false, null, "ذخیره هدف در پایگاه‌داده تأیید نشد.")
 
+        var exactScheduled = false
+        var permStatus: AlarmPermissionStatus? = alarmCoordinator?.inspectPermissions() ?: reminderScheduler?.inspectPermissions()
         if (wantsReminder) {
             if (alarmCoordinator != null) {
-                alarmCoordinator.scheduleGoalReminder(verified)
+                val outcome = alarmCoordinator.scheduleGoalReminder(verified)
+                exactScheduled = outcome?.usedExactAlarm ?: false
+                permStatus = outcome?.permissionStatus ?: permStatus
             } else {
+                val dispatch = reminderScheduler?.scheduleDailyReminderWithStatus(
+                    uniqueTag = "goal_${verified.id}",
+                    notificationId = (10_000 + verified.id).toInt(),
+                    title = verified.title,
+                    message = "زمان پیگیری هدف «${verified.title}» فرا رسید.",
+                    hour = remHour,
+                    minute = remMin,
+                    second = remSec
+                )
+                exactScheduled = dispatch?.usedExactAlarm ?: false
                 repository.replaceReminderForTarget(
                     ReminderEntity(
                         targetType = "GOAL",
@@ -150,17 +165,9 @@ class GoalManagementEngine(
                         second = remSec,
                         epochDay = today,
                         isRepeatingDaily = true,
-                        isEnabled = true
+                        isEnabled = true,
+                        workRequestUuid = dispatch?.workToken
                     )
-                )
-                reminderScheduler?.scheduleDailyReminder(
-                    uniqueTag = "goal_${verified.id}",
-                    notificationId = (10_000 + verified.id).toInt(),
-                    title = verified.title,
-                    message = "زمان پیگیری هدف «${verified.title}» فرا رسید.",
-                    hour = remHour,
-                    minute = remMin,
-                    second = remSec
                 )
             }
         }
@@ -175,7 +182,16 @@ class GoalManagementEngine(
             "\nمبلغ/مقدار هدف: **${PersianTextUtils.formatAmount(verified.targetAmount, verified.amountUnit, true)}**" +
                 "\nباقیمانده: **${PersianTextUtils.formatAmount((verified.targetAmount - verified.currentAmount).coerceAtLeast(0.0), verified.amountUnit, true)}**"
         } else ""
-        val summary = "هدف **«${verified.title}»** با موفقیت در برنامه ذخیره و در پایگاه‌داده تأیید شد (شناسه ${PersianTextUtils.formatInt(verified.id.toInt())}، مهلت پایان: $endLabel).$targetDetails"
+        val missingCritical = if (wantsReminder) {
+            buildList {
+                if (permStatus != null && !permStatus.notificationsAllowed) add("مجوز نمایش اعلان (POST_NOTIFICATIONS)")
+                if ((permStatus != null && !permStatus.exactAlarmAllowed) || !exactScheduled) add("مجوز آلارم دقیق (SCHEDULE_EXACT_ALARM)")
+            }
+        } else emptyList()
+        val permNotice = if (missingCritical.isNotEmpty()) {
+            "\n\nتوجه: زمان‌بندی زنگ دقیق در AlarmManager به‌دلیل نبود ${missingCritical.joinToString(" و ")} انجام نشد؛ هدف در Room ذخیره شد و پس از فعال‌سازی مجوزها عمل خواهد کرد."
+        } else ""
+        val summary = "هدف **«${verified.title}»** با موفقیت در برنامه ذخیره و در پایگاه‌داده تأیید شد (شناسه ${PersianTextUtils.formatInt(verified.id.toInt())}، مهلت پایان: $endLabel).$targetDetails$permNotice"
 
         if (!idempotencyKey.isNullOrBlank()) {
             repository.saveIdempotencyRecord(

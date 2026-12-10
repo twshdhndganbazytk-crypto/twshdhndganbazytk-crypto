@@ -8,6 +8,7 @@ import com.example.data.preferences.AssistantPersonality
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.PlannerRepository
 import com.example.domain.assistant.ToolExecutionResult
+import com.example.notifications.AlarmPermissionStatus
 import com.example.notifications.ReminderScheduler
 import com.example.notifications.Tak1AlarmCoordinator
 import com.example.utilities.JalaliCalendar
@@ -155,10 +156,24 @@ class InternalModulesActionHandlers(
         val savedSteps = repository.getRoutineStepsOnce(verified.id)
         val timeStr = PersianTextUtils.formatSmartExactTime(verified.executionHour, verified.executionMinute, verified.executionSecond, true)
 
+        var exactScheduled = false
+        var permStatus: AlarmPermissionStatus? = alarmCoordinator?.inspectPermissions() ?: reminderScheduler?.inspectPermissions()
         if (verified.reminderEnabled) {
             if (alarmCoordinator != null) {
-                alarmCoordinator.scheduleRoutineReminder(verified)
+                val outcome = alarmCoordinator.scheduleRoutineReminder(verified)
+                exactScheduled = outcome?.usedExactAlarm ?: false
+                permStatus = outcome?.permissionStatus ?: permStatus
             } else {
+                val dispatch = reminderScheduler?.scheduleDailyReminderWithStatus(
+                    uniqueTag = "routine_${verified.id}",
+                    notificationId = (40_000 + verified.id).toInt(),
+                    title = verified.title,
+                    message = "زمان شروع روتین «${verified.title}» فرا رسید.",
+                    hour = verified.executionHour,
+                    minute = verified.executionMinute,
+                    second = verified.executionSecond
+                )
+                exactScheduled = dispatch?.usedExactAlarm ?: false
                 repository.replaceReminderForTarget(
                     ReminderEntity(
                         targetType = "ROUTINE",
@@ -170,17 +185,9 @@ class InternalModulesActionHandlers(
                         second = verified.executionSecond,
                         epochDay = JalaliCalendar.todayEpochDay(),
                         isRepeatingDaily = true,
-                        isEnabled = true
+                        isEnabled = true,
+                        workRequestUuid = dispatch?.workToken
                     )
-                )
-                reminderScheduler?.scheduleDailyReminder(
-                    uniqueTag = "routine_${verified.id}",
-                    notificationId = (40_000 + verified.id).toInt(),
-                    title = verified.title,
-                    message = "زمان شروع روتین «${verified.title}» فرا رسید.",
-                    hour = verified.executionHour,
-                    minute = verified.executionMinute,
-                    second = verified.executionSecond
                 )
             }
         }
@@ -193,11 +200,20 @@ class InternalModulesActionHandlers(
         val stepsNote = if (savedSteps.isNotEmpty()) {
             "\nمراحل ثبت‌شده (${PersianTextUtils.formatInt(savedSteps.size)} گام): ${savedSteps.joinToString("، ") { it.title }}"
         } else ""
+        val missingCritical = if (verified.reminderEnabled) {
+            buildList {
+                if (permStatus != null && !permStatus.notificationsAllowed) add("مجوز نمایش اعلان (POST_NOTIFICATIONS)")
+                if ((permStatus != null && !permStatus.exactAlarmAllowed) || !exactScheduled) add("مجوز آلارم دقیق (SCHEDULE_EXACT_ALARM)")
+            }
+        } else emptyList()
+        val permNotice = if (missingCritical.isNotEmpty()) {
+            "\n\nتوجه: زمان‌بندی زنگ دقیق در AlarmManager به‌دلیل نبود ${missingCritical.joinToString(" و ")} انجام نشد؛ روتین در Room ذخیره شد و پس از فعال‌سازی مجوزها عمل خواهد کرد."
+        } else ""
 
         return ToolExecutionResult(
             executed = true,
             actionTag = "ROUTINE_CREATED",
-            summaryText = "روتین **«${verified.title}»** (ساعت $timeStr) در پایگاه‌داده ثبت شد.$stepsNote",
+            summaryText = "روتین **«${verified.title}»** (ساعت $timeStr) در پایگاه‌داده ثبت شد.$stepsNote$permNotice",
             createdEntityId = verified.id,
             actionModule = AssistantModule.ROUTINES.key,
             actionDataJson = ActionCardPayloadCodec.encodeSummaryCard(

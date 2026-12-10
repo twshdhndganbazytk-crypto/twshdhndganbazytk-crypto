@@ -3,6 +3,7 @@ package com.example.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.example.PlanYarApplication
 import com.example.data.local.AppDatabase
@@ -18,6 +19,14 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pendingResult = goAsync()
         val appContext = context.applicationContext
+        val wakeLock = runCatching {
+            val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Tak1PlanYar::AlarmReceiverLock")?.apply {
+                setReferenceCounted(false)
+                acquire(15_000L)
+            }
+        }.getOrNull()
+
         val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "یادآور همراه تک۱"
         val message = intent.getStringExtra(EXTRA_MESSAGE)?.takeIf { it.isNotBlank() }
             ?: "زمان انجام فعالیتی است که برای آن یادآوری تنظیم کرده بودید."
@@ -48,14 +57,6 @@ class AlarmReceiver : BroadcastReceiver() {
                 val resolvedSoundUri = soundUri ?: prefs?.defaultAlarmSoundUri
 
                 if (notificationsEnabled) {
-                    runCatching {
-                        NotificationHelper.showReminderNotification(
-                            context = appContext,
-                            notificationId = notificationId,
-                            title = title,
-                            body = message
-                        )
-                    }
                     val serviceIntent = Intent(appContext, AlarmSoundService::class.java).apply {
                         putExtra(AlarmSoundService.EXTRA_TITLE, title)
                         putExtra(AlarmSoundService.EXTRA_MESSAGE, message)
@@ -68,10 +69,24 @@ class AlarmReceiver : BroadcastReceiver() {
                         putExtra(AlarmSoundService.EXTRA_SOUND_URI, resolvedSoundUri)
                         putExtra(AlarmSoundService.EXTRA_TARGET_TYPE, targetType)
                     }
-                    runCatching {
+                    val started = runCatching {
                         ContextCompat.startForegroundService(appContext, serviceIntent)
-                    }.onFailure {
-                        runCatching { appContext.startService(serviceIntent) }
+                        true
+                    }.getOrElse {
+                        runCatching {
+                            appContext.startService(serviceIntent)
+                            true
+                        }.getOrDefault(false)
+                    }
+                    if (!started) {
+                        runCatching {
+                            NotificationHelper.showReminderNotification(
+                                context = appContext,
+                                notificationId = notificationId,
+                                title = title,
+                                body = message
+                            )
+                        }
                     }
                 }
 
@@ -104,6 +119,11 @@ class AlarmReceiver : BroadcastReceiver() {
                     }
                 }
             } finally {
+                runCatching {
+                    if (wakeLock?.isHeld == true) {
+                        wakeLock.release()
+                    }
+                }
                 runCatching { pendingResult?.finish() }
             }
         }

@@ -16,6 +16,7 @@ import com.example.domain.assistant.TaskManagementEngine
 import com.example.domain.assistant.ToolExecutionResult
 import com.example.domain.assistant.ToolRouter
 import com.example.domain.assistant.WeeklyReviewEngine
+import com.example.notifications.AlarmPermissionHelper
 import com.example.notifications.NotificationHelper
 import com.example.notifications.ReminderScheduler
 import com.example.notifications.Tak1AlarmCoordinator
@@ -176,24 +177,20 @@ class Tak1ActionEngine(
                 )
                 val result = toolRouter?.executeAction("CREATE_REMINDER", args)
                     ?.copy(actionModule = AssistantModule.REMINDERS.key)
-                if (result != null && result.executed && appContext != null &&
-                    !NotificationHelper.hasNotificationPermission(appContext) &&
-                    !result.summaryText.contains("مجوز اعلان")
-                ) {
-                    result.copy(
-                        summaryText = result.summaryText + "\n\nتوجه: مجوز اعلان‌ها (Notifications) در سیستم غیرفعال است؛ برای دریافت هشدار، مجوز اعلان را فعال کنید."
-                    )
-                } else result
+                appendPermissionSafetyNoticeIfNeeded(result)
             }
-            "UPDATE_REMINDER" -> toolRouter?.executeAction(
-                "UPDATE_REMINDER",
-                extractReminderArguments(
-                    params = params,
-                    raw = userMessage,
-                    requireExplicitTime = false,
-                    lastReferencedGoalId = lastReferencedGoalId
-                )
-            )?.copy(actionModule = AssistantModule.REMINDERS.key)
+            "UPDATE_REMINDER" -> {
+                val result = toolRouter?.executeAction(
+                    "UPDATE_REMINDER",
+                    extractReminderArguments(
+                        params = params,
+                        raw = userMessage,
+                        requireExplicitTime = false,
+                        lastReferencedGoalId = lastReferencedGoalId
+                    )
+                )?.copy(actionModule = AssistantModule.REMINDERS.key)
+                appendPermissionSafetyNoticeIfNeeded(result)
+            }
             "DELETE_REMINDER" -> toolRouter?.executeAction(
                 "DELETE_REMINDER",
                 extractDeleteReminderArguments(params, userMessage)
@@ -365,5 +362,24 @@ class Tak1ActionEngine(
             return it.groupValues[1].toIntOrNull()
         }
         return null
+    }
+
+    private fun appendPermissionSafetyNoticeIfNeeded(result: ToolExecutionResult?): ToolExecutionResult? {
+        if (result == null || !result.executed) return result
+        val permStatus = resolvedAlarmCoordinator?.inspectPermissions()
+            ?: reminderScheduler?.inspectPermissions()
+            ?: appContext?.let { AlarmPermissionHelper.inspect(it) }
+            ?: return result
+        if (!permStatus.hasCriticalIssue) return result
+        if (result.summaryText.contains("POST_NOTIFICATIONS") || result.summaryText.contains("SCHEDULE_EXACT_ALARM")) {
+            return result
+        }
+        val missing = buildList {
+            if (!permStatus.notificationsAllowed) add("مجوز نمایش اعلان (POST_NOTIFICATIONS)")
+            if (!permStatus.exactAlarmAllowed) add("مجوز آلارم دقیق سر ساعت (SCHEDULE_EXACT_ALARM)")
+        }
+        return result.copy(
+            summaryText = result.summaryText + "\n\nتوجه: زمان‌بندی زنگ دقیق به‌دلیل غیرفعال بودن ${missing.joinToString(" و ")} تکمیل نشد؛ لطفاً این مجوزها را در تنظیمات گوشی فعال کنید."
+        )
     }
 }

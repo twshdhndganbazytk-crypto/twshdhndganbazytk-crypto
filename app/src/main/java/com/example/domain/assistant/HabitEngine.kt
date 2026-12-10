@@ -5,6 +5,7 @@ import com.example.data.local.entity.IdempotencyRecordEntity
 import com.example.data.local.entity.ReminderEntity
 import com.example.data.repository.PlannerRepository
 import com.example.domain.assistant.action.PersianNumberAndDateParser
+import com.example.notifications.AlarmPermissionStatus
 import com.example.notifications.ReminderScheduler
 import com.example.notifications.Tak1AlarmCoordinator
 import com.example.utilities.JalaliCalendar
@@ -91,10 +92,24 @@ class HabitEngine(
         val verified = repository.getHabitById(id)
             ?: return ToolExecutionResult(false, null, "ذخیره عادت در پایگاه‌داده تأیید نشد.")
 
+        var exactScheduled = false
+        var permStatus: AlarmPermissionStatus? = alarmCoordinator?.inspectPermissions() ?: reminderScheduler?.inspectPermissions()
         if (wantsReminder) {
             if (alarmCoordinator != null) {
-                alarmCoordinator.scheduleHabitReminder(verified)
+                val outcome = alarmCoordinator.scheduleHabitReminder(verified)
+                exactScheduled = outcome?.usedExactAlarm ?: false
+                permStatus = outcome?.permissionStatus ?: permStatus
             } else {
+                val dispatch = reminderScheduler?.scheduleDailyReminderWithStatus(
+                    uniqueTag = "habit_${verified.id}",
+                    notificationId = (20_000 + verified.id).toInt(),
+                    title = verified.title,
+                    message = "زمان انجام عادت «${verified.title}» است!",
+                    hour = remHour,
+                    minute = remMin,
+                    second = remSec
+                )
+                exactScheduled = dispatch?.usedExactAlarm ?: false
                 repository.replaceReminderForTarget(
                     ReminderEntity(
                         targetType = "HABIT",
@@ -106,17 +121,9 @@ class HabitEngine(
                         second = remSec,
                         epochDay = today,
                         isRepeatingDaily = true,
-                        isEnabled = true
+                        isEnabled = true,
+                        workRequestUuid = dispatch?.workToken
                     )
-                )
-                reminderScheduler?.scheduleDailyReminder(
-                    uniqueTag = "habit_${verified.id}",
-                    notificationId = (20_000 + verified.id).toInt(),
-                    title = verified.title,
-                    message = "زمان انجام عادت «${verified.title}» است!",
-                    hour = remHour,
-                    minute = remMin,
-                    second = remSec
                 )
             }
         }
@@ -127,7 +134,16 @@ class HabitEngine(
             else -> "روزانه"
         }
         val reminderDesc = if (wantsReminder) " • یادآور روزانه ساعت ${PersianTextUtils.formatSmartExactTime(remHour, remMin, remSec, true)}" else ""
-        val summary = "عادت $freqLabel **«${verified.title}»** در پایگاه‌داده ثبت و تأیید شد$reminderDesc (شناسه ${PersianTextUtils.formatInt(verified.id.toInt())})."
+        val missingCritical = if (wantsReminder) {
+            buildList {
+                if (permStatus != null && !permStatus.notificationsAllowed) add("مجوز نمایش اعلان (POST_NOTIFICATIONS)")
+                if ((permStatus != null && !permStatus.exactAlarmAllowed) || !exactScheduled) add("مجوز آلارم دقیق (SCHEDULE_EXACT_ALARM)")
+            }
+        } else emptyList()
+        val permNotice = if (missingCritical.isNotEmpty()) {
+            "\n\nتوجه: زمان‌بندی زنگ دقیق در AlarmManager به‌دلیل نبود ${missingCritical.joinToString(" و ")} انجام نشد؛ عادت در Room ذخیره شد و پس از فعال‌سازی مجوزها عمل خواهد کرد."
+        } else ""
+        val summary = "عادت $freqLabel **«${verified.title}»** در پایگاه‌داده ثبت و تأیید شد$reminderDesc (شناسه ${PersianTextUtils.formatInt(verified.id.toInt())}).$permNotice"
 
         reminderScheduler?.sendRegistrationNotification(
             itemType = "عادت",

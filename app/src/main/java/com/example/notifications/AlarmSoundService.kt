@@ -6,7 +6,10 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
@@ -18,6 +21,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
 
@@ -26,7 +30,10 @@ class AlarmSoundService : Service() {
     private var mediaPlayer: MediaPlayer? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var vibrator: Vibrator? = null
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
     private var activeNotificationId: Int = 88888
+    private var isAlarmPlaying: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -48,7 +55,7 @@ class AlarmSoundService : Service() {
 
         if (action == ACTION_SNOOZE_ALARM) {
             stopAlarm(notificationId)
-            val uniqueTag = intent?.getStringExtra(EXTRA_UNIQUE_TAG) ?: "snooze_${notificationId}"
+            val uniqueTag = intent.getStringExtra(EXTRA_UNIQUE_TAG) ?: "snooze_${notificationId}"
             val cleanMessage = message.removeSuffix(" (تعویق‌یافته)")
             ReminderScheduler(applicationContext).scheduleSnoozeReminder(
                 uniqueTag = uniqueTag,
@@ -64,8 +71,13 @@ class AlarmSoundService : Service() {
             return START_NOT_STICKY
         }
 
+        if (isAlarmPlaying && activeNotificationId != notificationId) {
+            runCatching { NotificationManagerCompat.from(this).cancel(activeNotificationId) }
+        }
         activeNotificationId = notificationId
+        isAlarmPlaying = true
         acquireWakeLock()
+        requestAlarmAudioFocus()
         startForegroundServiceAndPlaySound(
             notificationId = notificationId,
             title = title,
@@ -79,15 +91,45 @@ class AlarmSoundService : Service() {
     }
 
     private fun acquireWakeLock() {
-        try {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        runCatching {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
             wakeLock = pm.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+                PowerManager.PARTIAL_WAKE_LOCK,
                 "Tak1PlanYar::AlarmWakeLock"
             ).apply {
-                acquire(3 * 60 * 1000L)
+                setReferenceCounted(false)
+                acquire(10 * 60 * 1000L)
             }
-        } catch (_: Throwable) {
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestAlarmAudioFocus() {
+        runCatching {
+            val am = (getSystemService(Context.AUDIO_SERVICE) as? AudioManager) ?: return
+            audioManager = am
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAcceptsDelayedFocusGain(false)
+                    .build()
+                audioFocusRequest = focusRequest
+                am.requestAudioFocus(focusRequest)
+            } else {
+                am.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_ALARM,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                )
+            }
         }
     }
 
@@ -99,7 +141,7 @@ class AlarmSoundService : Service() {
         soundUri: String?,
         originalIntent: Intent?
     ) {
-        val channelId = "tak1_alarm_service_channel"
+        val channelId = ALARM_SILENT_CHANNEL_ID
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -107,8 +149,10 @@ class AlarmSoundService : Service() {
                 "زنگ هشدار یادآورهای تک۱",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "پخش زنگ هشدار صوتی برای یادآورهای مهم"
-                enableVibration(true)
+                description = "پخش زنگ هشدار صوتی و ماندگار برای یادآورهای مهم"
+                setSound(null, null)
+                enableVibration(false)
+                setBypassDnd(true)
             }
             manager.createNotificationChannel(channel)
         }
@@ -154,6 +198,7 @@ class AlarmSoundService : Service() {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSilent(true)
             .setOngoing(true)
             .setAutoCancel(false)
             .setContentIntent(mainPi)
@@ -161,7 +206,12 @@ class AlarmSoundService : Service() {
             .addAction(0, "تعویق ۵ دقیقه‌ای", snoozePi)
             .build()
 
-        startForeground(notificationId, notification)
+        val foregroundType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(this, notificationId, notification, foregroundType)
 
         startAlarmVibration()
         playAlarmAudioWithFallback(soundKey, soundUri)
@@ -184,6 +234,7 @@ class AlarmSoundService : Service() {
         return try {
             mediaPlayer?.release()
             val player = MediaPlayer().apply {
+                setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                 setDataSource(applicationContext, uri)
                 setAudioAttributes(
                     AudioAttributes.Builder()
@@ -207,6 +258,7 @@ class AlarmSoundService : Service() {
     @Suppress("DEPRECATION")
     private fun startAlarmVibration() {
         runCatching {
+            vibrator?.cancel()
             vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
             } else {
@@ -226,7 +278,9 @@ class AlarmSoundService : Service() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun stopAlarm(notificationId: Int = activeNotificationId) {
+        isAlarmPlaying = false
         runCatching {
             vibrator?.cancel()
             vibrator = null
@@ -237,16 +291,33 @@ class AlarmSoundService : Service() {
             mediaPlayer = null
         }
         runCatching {
+            val am = audioManager
+            val req = audioFocusRequest
+            if (am != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && req != null) {
+                    am.abandonAudioFocusRequest(req)
+                } else {
+                    am.abandonAudioFocus(null)
+                }
+            }
+            audioFocusRequest = null
+            audioManager = null
+        }
+        runCatching {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
             }
             wakeLock = null
         }
         runCatching {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         }
         runCatching {
-            NotificationManagerCompat.from(this).cancel(notificationId)
+            val notifManager = NotificationManagerCompat.from(this)
+            notifManager.cancel(notificationId)
+            if (activeNotificationId != notificationId) {
+                notifManager.cancel(activeNotificationId)
+            }
         }
     }
 
@@ -256,6 +327,7 @@ class AlarmSoundService : Service() {
     }
 
     companion object {
+        const val ALARM_SILENT_CHANNEL_ID = "tak1_alarm_silent_channel"
         const val ACTION_STOP_ALARM = "com.example.notifications.ACTION_STOP_ALARM"
         const val ACTION_SNOOZE_ALARM = "com.example.notifications.ACTION_SNOOZE_ALARM"
         const val EXTRA_TITLE = "extra_title"

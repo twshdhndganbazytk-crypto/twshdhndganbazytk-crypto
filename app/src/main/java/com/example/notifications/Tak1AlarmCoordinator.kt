@@ -22,8 +22,12 @@ data class AlarmScheduleOutcome(
     val scheduledSecond: Int,
     val isRepeatingDaily: Boolean,
     val alarmSoundKey: String,
-    val alarmSoundUri: String?
-)
+    val alarmSoundUri: String?,
+    val usedExactAlarm: Boolean = false
+) {
+    val isAlarmFullyPermitted: Boolean
+        get() = !permissionStatus.hasCriticalIssue && usedExactAlarm
+}
 
 class Tak1AlarmCoordinator(
     private val context: Context,
@@ -217,8 +221,8 @@ class Tak1AlarmCoordinator(
         val uniqueTag = uniqueTagFor(TARGET_CUSTOM, targetId, insertedId)
         val notificationId = notificationIdFor(TARGET_CUSTOM, targetId, insertedId)
 
-        val workToken = if (isRepeatingDaily) {
-            scheduler.scheduleDailyReminder(
+        val dispatch = if (isRepeatingDaily) {
+            scheduler.scheduleDailyReminderWithStatus(
                 uniqueTag = uniqueTag,
                 notificationId = notificationId,
                 title = cleanTitle,
@@ -231,7 +235,7 @@ class Tak1AlarmCoordinator(
                 targetType = TARGET_CUSTOM
             )
         } else {
-            scheduler.scheduleOneTimeReminder(
+            scheduler.scheduleOneTimeReminderWithStatus(
                 uniqueTag = uniqueTag,
                 notificationId = notificationId,
                 title = cleanTitle,
@@ -246,11 +250,11 @@ class Tak1AlarmCoordinator(
             )
         }
 
-        repository.updateReminderWorkToken(insertedId, workToken)
+        repository.updateReminderWorkToken(insertedId, dispatch.workToken)
         return AlarmScheduleOutcome(
             reminderId = insertedId,
             uniqueTag = uniqueTag,
-            workToken = workToken,
+            workToken = dispatch.workToken,
             permissionStatus = inspectPermissions(),
             scheduledEpochDay = epochDay,
             scheduledHour = cleanHour,
@@ -258,7 +262,8 @@ class Tak1AlarmCoordinator(
             scheduledSecond = cleanSecond,
             isRepeatingDaily = isRepeatingDaily,
             alarmSoundKey = soundKey,
-            alarmSoundUri = soundUri
+            alarmSoundUri = soundUri,
+            usedExactAlarm = dispatch.usedExactAlarm
         )
     }
 
@@ -373,8 +378,8 @@ class Tak1AlarmCoordinator(
         val notificationId = notificationIdFor(normalizedType, targetId, 0L)
 
         scheduler.cancelReminder(uniqueTag)
-        val workToken = if (isRepeatingDaily) {
-            scheduler.scheduleDailyReminder(
+        val dispatch = if (isRepeatingDaily) {
+            scheduler.scheduleDailyReminderWithStatus(
                 uniqueTag = uniqueTag,
                 notificationId = notificationId,
                 title = title,
@@ -387,7 +392,7 @@ class Tak1AlarmCoordinator(
                 targetType = normalizedType
             )
         } else {
-            scheduler.scheduleOneTimeReminder(
+            scheduler.scheduleOneTimeReminderWithStatus(
                 uniqueTag = uniqueTag,
                 notificationId = notificationId,
                 title = title,
@@ -414,7 +419,7 @@ class Tak1AlarmCoordinator(
                 epochDay = epochDay,
                 isRepeatingDaily = isRepeatingDaily,
                 isEnabled = true,
-                workRequestUuid = workToken,
+                workRequestUuid = dispatch.workToken,
                 alarmSoundKey = soundKey,
                 alarmSoundUri = soundUri
             )
@@ -423,7 +428,7 @@ class Tak1AlarmCoordinator(
         return AlarmScheduleOutcome(
             reminderId = reminderId,
             uniqueTag = uniqueTag,
-            workToken = workToken,
+            workToken = dispatch.workToken,
             permissionStatus = inspectPermissions(),
             scheduledEpochDay = epochDay,
             scheduledHour = cleanHour,
@@ -431,7 +436,8 @@ class Tak1AlarmCoordinator(
             scheduledSecond = cleanSecond,
             isRepeatingDaily = isRepeatingDaily,
             alarmSoundKey = soundKey,
-            alarmSoundUri = soundUri
+            alarmSoundUri = soundUri,
+            usedExactAlarm = dispatch.usedExactAlarm
         )
     }
 

@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -11,7 +12,11 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.components.MyketReviewHelper
 import com.example.navigation.PlanYarApp
+import com.example.notifications.AlarmSoundService
+import com.example.notifications.NotificationHelper
+import com.example.notifications.ReviewReminderWorker
 import com.example.presentation.PlannerViewModel
 import com.example.ui.theme.AccentThemePreset
 import com.example.ui.theme.PlanYarTheme
@@ -25,10 +30,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
-        if (intent?.getBooleanExtra("SHOW_REVIEW_DIALOG", false) == true) {
-            viewModel.setShowReviewDialog(true)
-        }
+        handleIncomingIntent(intent, allowNavigation = savedInstanceState == null)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -62,6 +64,28 @@ class MainActivity : ComponentActivity() {
                     onExitApp = { finish() }
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent, allowNavigation = true)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?, allowNavigation: Boolean) {
+        configureAppCheck(this, intent)
+        if (intent?.getBooleanExtra(ReviewReminderWorker.EXTRA_OPEN_MYKET_REVIEW, false) == true) {
+            NotificationHelper.cancelNotification(applicationContext, ReviewReminderWorker.NOTIFICATION_ID)
+            viewModel.markReviewPromptHandled()
+            MyketReviewHelper.openMyketReview(this)
+        } else if (intent?.getBooleanExtra(ReviewReminderWorker.EXTRA_SHOW_REVIEW_DIALOG, false) == true) {
+            NotificationHelper.cancelNotification(applicationContext, ReviewReminderWorker.NOTIFICATION_ID)
+            viewModel.setShowReviewDialog(true)
+        }
+        AlarmSoundService.dismissAlarmFromNotificationTap(applicationContext, intent)
+        if (allowNavigation && intent?.action == AlarmSoundService.ACTION_NOTIFICATION_TAP) {
+            viewModel.handleAlarmNotificationIntent(intent)
         }
     }
 }

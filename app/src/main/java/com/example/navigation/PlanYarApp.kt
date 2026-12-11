@@ -70,6 +70,7 @@ import com.example.features.routines.RoutinesScreen
 import com.example.features.stats.StatisticsScreen
 import com.example.features.today.TodayScreen
 import com.example.notifications.NotificationHelper
+import com.example.notifications.Tak1AlarmCoordinator
 import com.example.presentation.ActionFeedback
 import com.example.presentation.PlannerUiState
 import com.example.presentation.PlannerViewModel
@@ -164,7 +165,95 @@ fun PlanYarApp(
         return
     }
 
+    val pendingAlarmNav by viewModel.pendingAlarmNavigation.collectAsStateWithLifecycle()
     val startRoute = if (state.preferences.onboardingCompleted) Routes.MAIN else Routes.ONBOARDING
+
+    LaunchedEffect(pendingAlarmNav) {
+        val navTarget = pendingAlarmNav ?: return@LaunchedEffect
+        viewModel.consumePendingAlarmNavigation()
+        showQuickCreateSheet = false
+        showAssistantSheet = false
+        isAssistantExpanded = false
+        if (drawerState.isOpen) {
+            drawerState.close()
+        }
+
+        val matchedReminder = if (navTarget.reminderId > 0L) {
+            state.reminders.firstOrNull { it.id == navTarget.reminderId }
+        } else {
+            null
+        }
+        val effectiveType = if (
+            navTarget.targetType == Tak1AlarmCoordinator.TARGET_CUSTOM &&
+            matchedReminder != null &&
+            matchedReminder.targetType != Tak1AlarmCoordinator.TARGET_CUSTOM
+        ) {
+            matchedReminder.targetType
+        } else {
+            navTarget.targetType
+        }
+        val effectiveId = if (navTarget.targetId > 0L) {
+            navTarget.targetId
+        } else {
+            matchedReminder?.targetId ?: 0L
+        }
+        val effectiveDay = if (navTarget.epochDay > 0L) {
+            navTarget.epochDay
+        } else {
+            matchedReminder?.epochDay ?: 0L
+        }
+
+        val route: String? = when (effectiveType) {
+            Tak1AlarmCoordinator.TARGET_ACTIVITY -> {
+                val activity = state.activities.firstOrNull { it.id == effectiveId }
+                val dayToSelect = activity?.dateEpochDay ?: effectiveDay
+                if (dayToSelect > 0L) {
+                    viewModel.selectDay(dayToSelect)
+                }
+                currentTab = MainTab.ACTIVITIES
+                if (effectiveId > 0L) {
+                    Routes.activityForm(activityId = effectiveId)
+                } else {
+                    null
+                }
+            }
+            Tak1AlarmCoordinator.TARGET_GOAL -> {
+                currentTab = MainTab.GOALS
+                if (effectiveId > 0L) {
+                    Routes.goalDetail(effectiveId)
+                } else {
+                    null
+                }
+            }
+            Tak1AlarmCoordinator.TARGET_HABIT -> {
+                currentTab = MainTab.HABITS
+                if (effectiveId > 0L) {
+                    Routes.habitForm(effectiveId)
+                } else {
+                    null
+                }
+            }
+            Tak1AlarmCoordinator.TARGET_ROUTINE -> {
+                Routes.ROUTINES
+            }
+            else -> {
+                if (effectiveDay > 0L) {
+                    viewModel.selectDay(effectiveDay)
+                }
+                currentTab = MainTab.TODAY
+                null
+            }
+        }
+
+        if (state.preferences.onboardingCompleted) {
+            runCatching { navController.popBackStack(Routes.MAIN, inclusive = false) }
+        }
+        if (route != null) {
+            navController.navigate(route) {
+                launchSingleTop = true
+            }
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(DarkBackground)) {
         NavHost(

@@ -37,11 +37,13 @@ import com.example.data.local.AppDatabase
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.PlannerRepository
 import com.example.domain.activation.MyketTak1BillingGateway
+import com.example.domain.activation.SandboxMyketTak1BillingGateway
 import com.example.domain.activation.Tak1BillingAvailability
 import com.example.domain.activation.Tak1BillingErrorKind
 import com.example.domain.activation.Tak1BillingGateway
 import com.example.domain.activation.Tak1MyketConfig
 import com.example.domain.activation.Tak1MyketPurchaseVerifier
+import com.example.domain.activation.UnconfiguredTak1BillingGateway
 import com.example.domain.activation.Tak1ProductDetails
 import com.example.domain.activation.Tak1ProductFetchOutcome
 import com.example.domain.activation.Tak1PurchaseOutcome
@@ -80,6 +82,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -789,5 +792,124 @@ class Tak1MyketPurchaseAndReceiptTest {
         assertEquals(1, stored.size)
         assertEquals("TAK1-RC-FIRST1", stored.first().internalReceiptId)
         assertEquals("ORD-DEDUP-1", stored.first().orderId)
+    }
+
+    @Test
+    fun m13_sandboxBillingGatewayProducesVerifiedRsaReceiptPersistsInRoomAndEmitsReceiptNavigation() = runBlocking {
+        val sandbox = SandboxMyketTak1BillingGateway(
+            context = context,
+            delegate = UnconfiguredTak1BillingGateway(),
+            forceTestMode = true
+        )
+        sandbox.clearSandboxHistory()
+
+        val availability = sandbox.inspectAvailability()
+        assertTrue(availability.isConfigured)
+        assertTrue(availability.isReady)
+        assertTrue(availability.isTestMode)
+        assertEquals("۲۴۵٬۰۰۰ تومان", availability.productDetails?.priceFormatted)
+        assertNull("Sandbox must NOT auto-restore before user performs a test purchase", sandbox.restoreExistingPurchases())
+
+        val repo = Tak1ActivationRepository(createTempDataStore("sandbox_vm"))
+        val vm = createTestViewModel(sandbox, repo)
+        val receivedReceipts = mutableListOf<Tak1VerifiedPurchaseReceipt>()
+        val collectJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch {
+            vm.navigateToReceiptEvent.collect { receivedReceipts.add(it) }
+        }
+
+        vm.attemptPaidActivation()
+        repeat(40) {
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100))
+            if (receivedReceipts.isNotEmpty() && vm.activationState.value.isActivated) return@repeat
+            kotlinx.coroutines.delay(50)
+        }
+        collectJob.cancel()
+
+        assertTrue(vm.activationState.value.isActivated)
+        assertEquals(Tak1ActivationType.PAID_PERMANENT, vm.activationState.value.activationType)
+        assertEquals(1, receivedReceipts.size)
+        val receipt = receivedReceipts.first()
+        assertTrue(receipt.orderId?.startsWith("MYKET-TEST-") == true)
+        assertEquals("۲۴۵٬۰۰۰ تومان", receipt.amountDisplay)
+        assertEquals(1, repository.getPurchaseReceiptsOnce().size)
+        assertTrue(sandbox.restoreExistingPurchases() is Tak1PurchaseOutcome.AlreadyOwnedRestored)
+        sandbox.clearSandboxHistory()
+    }
+
+    @Test
+    fun m14_activationScreenTestModeShowsSandboxCheckoutDialogAndNavigatesToReceipt() {
+        val sandbox = SandboxMyketTak1BillingGateway(
+            context = context,
+            delegate = UnconfiguredTak1BillingGateway(),
+            forceTestMode = true
+        )
+        sandbox.clearSandboxHistory()
+        var confirmedPurchase = false
+        val previewReceipt = Tak1VerifiedPurchaseReceipt(
+            internalReceiptId = "TAK1-RC-TEST99",
+            productId = SandboxMyketTak1BillingGateway.TEST_PRODUCT_ID,
+            orderId = "MYKET-TEST-12345",
+            purchaseToken = "sandbox-tok-12345",
+            purchaseTimeMillis = System.currentTimeMillis(),
+            amountDisplay = SandboxMyketTak1BillingGateway.TEST_PRICE_FORMATTED,
+            currencyDisplay = SandboxMyketTak1BillingGateway.TEST_CURRENCY_LABEL,
+            storeName = SandboxMyketTak1BillingGateway.TEST_STORE_LABEL,
+            statusLabel = SandboxMyketTak1BillingGateway.TEST_STATUS_LABEL,
+            originalJson = """{"orderId":"MYKET-TEST-12345","productId":"tak1.license.test","purchaseState":0}""",
+            signature = "test-sig"
+        )
+
+        composeTestRule.setContent {
+            var showReceipt by remember { mutableStateOf(false) }
+            PlanYarTheme {
+                if (!showReceipt) {
+                    Tak1ActivationScreen(
+                        activationState = Tak1ActivationState(isActivated = false),
+                        billingAvailability = sandbox.inspectAvailability(),
+                        feedbackMessage = null,
+                        isFeedbackError = false,
+                        onSubmitCode = { _, _ -> },
+                        onAttemptPaidPurchase = {
+                            confirmedPurchase = true
+                            showReceipt = true
+                        },
+                        onRefreshCooldown = {},
+                        onOpenFreeActivationSupport = {},
+                        onOpenSupport = {},
+                        onBack = {}
+                    )
+                } else {
+                    Tak1DigitalReceiptScreen(receipt = previewReceipt, onBack = {})
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithTag("tab_paid_activation").performClick()
+        composeTestRule.waitForIdle()
+
+        val listNode = composeTestRule.onNodeWithTag("activation_lazy_list")
+        listNode.performScrollToNode(hasTestTag("paid_test_mode_banner"))
+        composeTestRule.onNodeWithTag("paid_test_mode_banner").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("paid_purchase_button").performScrollTo().assertIsEnabled().performClick()
+        composeTestRule.waitForIdle()
+
+        // Cancel once from sandbox dialog
+        composeTestRule.onNodeWithTag("myket_test_checkout_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("test_checkout_cancel_button").performClick()
+        composeTestRule.waitForIdle()
+        assertFalse(confirmedPurchase)
+        composeTestRule.onNodeWithText("پرداخت آزمایشی توسط شما لغو شد.").performScrollTo().assertIsDisplayed()
+
+        // Confirm sandbox checkout -> navigates directly to Tak1DigitalReceiptScreen
+        composeTestRule.onNodeWithTag("paid_purchase_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("test_checkout_confirm_button").performClick()
+        composeTestRule.mainClock.advanceTimeBy(2400L)
+        composeTestRule.waitForIdle()
+
+        assertTrue(confirmedPurchase)
+        composeTestRule.onNodeWithTag("digital_receipt_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithText("MYKET-TEST-12345").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("TAK1-RC-TEST99").performScrollTo().assertIsDisplayed()
     }
 }

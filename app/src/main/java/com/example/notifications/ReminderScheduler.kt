@@ -49,7 +49,9 @@ class ReminderScheduler(private val context: Context) {
         second: Int = 0,
         alarmSoundKey: String = AlarmSoundOption.DEFAULT_ALARM.key,
         alarmSoundUri: String? = null,
-        targetType: String = "CUSTOM"
+        targetType: String = "CUSTOM",
+        targetId: Long = 0L,
+        reminderId: Long = 0L
     ): String = scheduleOneTimeReminderWithStatus(
         uniqueTag = uniqueTag,
         notificationId = notificationId,
@@ -61,7 +63,9 @@ class ReminderScheduler(private val context: Context) {
         second = second,
         alarmSoundKey = alarmSoundKey,
         alarmSoundUri = alarmSoundUri,
-        targetType = targetType
+        targetType = targetType,
+        targetId = targetId,
+        reminderId = reminderId
     ).workToken
 
     fun scheduleOneTimeReminderWithStatus(
@@ -75,7 +79,9 @@ class ReminderScheduler(private val context: Context) {
         second: Int = 0,
         alarmSoundKey: String = AlarmSoundOption.DEFAULT_ALARM.key,
         alarmSoundUri: String? = null,
-        targetType: String = "CUSTOM"
+        targetType: String = "CUSTOM",
+        targetId: Long = 0L,
+        reminderId: Long = 0L
     ): AlarmDispatchResult {
         val triggerMillis = JalaliCalendar.millisAtDateAndTime(epochDay, hour, minute, second)
             .coerceAtLeast(System.currentTimeMillis() + 5_000L)
@@ -92,7 +98,10 @@ class ReminderScheduler(private val context: Context) {
             second = second,
             alarmSoundKey = alarmSoundKey,
             alarmSoundUri = alarmSoundUri,
-            targetType = targetType
+            targetType = targetType,
+            targetId = targetId,
+            reminderId = reminderId,
+            epochDay = epochDay
         )
         return AlarmDispatchResult(workToken = "alarm:$uniqueTag", usedExactAlarm = exactUsed)
     }
@@ -108,7 +117,10 @@ class ReminderScheduler(private val context: Context) {
         second: Int = 0,
         alarmSoundKey: String = AlarmSoundOption.DEFAULT_ALARM.key,
         alarmSoundUri: String? = null,
-        targetType: String = "CUSTOM"
+        targetType: String = "CUSTOM",
+        targetId: Long = 0L,
+        reminderId: Long = 0L,
+        epochDay: Long = 0L
     ): String = scheduleDailyReminderWithStatus(
         uniqueTag = uniqueTag,
         notificationId = notificationId,
@@ -120,7 +132,10 @@ class ReminderScheduler(private val context: Context) {
         second = second,
         alarmSoundKey = alarmSoundKey,
         alarmSoundUri = alarmSoundUri,
-        targetType = targetType
+        targetType = targetType,
+        targetId = targetId,
+        reminderId = reminderId,
+        epochDay = epochDay
     ).workToken
 
     fun scheduleDailyReminderWithStatus(
@@ -134,17 +149,23 @@ class ReminderScheduler(private val context: Context) {
         second: Int = 0,
         alarmSoundKey: String = AlarmSoundOption.DEFAULT_ALARM.key,
         alarmSoundUri: String? = null,
-        targetType: String = "CUSTOM"
+        targetType: String = "CUSTOM",
+        targetId: Long = 0L,
+        reminderId: Long = 0L,
+        epochDay: Long = 0L
     ): AlarmDispatchResult {
         val today = JalaliCalendar.todayEpochDay()
+        val resolvedEpochDay = if (forceNextDay) today + 1 else today
         var triggerMillis = JalaliCalendar.millisAtDateAndTime(
-            epochDay = if (forceNextDay) today + 1 else today,
+            epochDay = resolvedEpochDay,
             hour = hour,
             minute = minute,
             second = second
         )
+        var effectiveEpochDay = if (epochDay > 0L) epochDay else resolvedEpochDay
         if (!forceNextDay && triggerMillis <= System.currentTimeMillis()) {
             triggerMillis = JalaliCalendar.millisAtDateAndTime(today + 1, hour, minute, second)
+            effectiveEpochDay = today + 1
         }
 
         val exactUsed = scheduleAlarmInternal(
@@ -159,7 +180,10 @@ class ReminderScheduler(private val context: Context) {
             second = second,
             alarmSoundKey = alarmSoundKey,
             alarmSoundUri = alarmSoundUri,
-            targetType = targetType
+            targetType = targetType,
+            targetId = targetId,
+            reminderId = reminderId,
+            epochDay = effectiveEpochDay
         )
         return AlarmDispatchResult(workToken = "alarm_daily:$uniqueTag", usedExactAlarm = exactUsed)
     }
@@ -172,7 +196,10 @@ class ReminderScheduler(private val context: Context) {
         delayMillis: Long = 5 * 60 * 1000L,
         alarmSoundKey: String = AlarmSoundOption.DEFAULT_ALARM.key,
         alarmSoundUri: String? = null,
-        targetType: String = "CUSTOM"
+        targetType: String = "CUSTOM",
+        targetId: Long = 0L,
+        reminderId: Long = 0L,
+        epochDay: Long = 0L
     ): String {
         val triggerMillis = System.currentTimeMillis() + delayMillis.coerceAtLeast(10_000L)
         val cal = java.util.Calendar.getInstance().apply { timeInMillis = triggerMillis }
@@ -193,7 +220,10 @@ class ReminderScheduler(private val context: Context) {
             second = snoozeSecond,
             alarmSoundKey = alarmSoundKey,
             alarmSoundUri = alarmSoundUri,
-            targetType = targetType
+            targetType = targetType,
+            targetId = targetId,
+            reminderId = reminderId,
+            epochDay = if (epochDay > 0L) epochDay else JalaliCalendar.todayEpochDay()
         )
         return "alarm_snooze:$snoozeTag"
     }
@@ -274,9 +304,21 @@ class ReminderScheduler(private val context: Context) {
         second: Int,
         alarmSoundKey: String,
         alarmSoundUri: String?,
-        targetType: String
+        targetType: String,
+        targetId: Long = 0L,
+        reminderId: Long = 0L,
+        epochDay: Long = 0L
     ): Boolean {
         val am = alarmManager ?: return false
+        val parsed = Tak1AlarmCoordinator.parseTargetFromTag(uniqueTag)
+        val resolvedType = if (targetType == Tak1AlarmCoordinator.TARGET_CUSTOM && parsed.targetType != Tak1AlarmCoordinator.TARGET_CUSTOM) {
+            parsed.targetType
+        } else {
+            targetType
+        }
+        val resolvedTargetId = if (targetId > 0L) targetId else parsed.targetId
+        val resolvedReminderId = if (reminderId > 0L) reminderId else parsed.reminderId
+
         val intent = buildAlarmReceiverIntent(uniqueTag).apply {
             putExtra(AlarmReceiver.EXTRA_TITLE, title)
             putExtra(AlarmReceiver.EXTRA_MESSAGE, message)
@@ -288,7 +330,10 @@ class ReminderScheduler(private val context: Context) {
             putExtra(AlarmReceiver.EXTRA_SECOND, second)
             putExtra(AlarmReceiver.EXTRA_SOUND_KEY, alarmSoundKey)
             putExtra(AlarmReceiver.EXTRA_SOUND_URI, alarmSoundUri)
-            putExtra(AlarmReceiver.EXTRA_TARGET_TYPE, targetType)
+            putExtra(AlarmReceiver.EXTRA_TARGET_TYPE, resolvedType)
+            putExtra(AlarmReceiver.EXTRA_TARGET_ID, resolvedTargetId)
+            putExtra(AlarmReceiver.EXTRA_REMINDER_ID, resolvedReminderId)
+            putExtra(AlarmReceiver.EXTRA_EPOCH_DAY, epochDay)
         }
         val pendingIntent = PendingIntent.getBroadcast(
             appContext,

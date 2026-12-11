@@ -39,6 +39,16 @@ class AlarmReceiver : BroadcastReceiver() {
         val soundKey = intent.getStringExtra(EXTRA_SOUND_KEY) ?: AlarmSoundOption.DEFAULT_ALARM.key
         val soundUri = intent.getStringExtra(EXTRA_SOUND_URI)
         val targetType = intent.getStringExtra(EXTRA_TARGET_TYPE) ?: Tak1AlarmCoordinator.TARGET_CUSTOM
+        val parsed = Tak1AlarmCoordinator.parseTargetFromTag(uniqueTag)
+        val resolvedTargetType = if (targetType == Tak1AlarmCoordinator.TARGET_CUSTOM && parsed.targetType != Tak1AlarmCoordinator.TARGET_CUSTOM) {
+            parsed.targetType
+        } else {
+            targetType
+        }
+        val targetId = intent.getLongExtra(EXTRA_TARGET_ID, 0L).let { if (it > 0L) it else parsed.targetId }
+        val reminderId = intent.getLongExtra(EXTRA_REMINDER_ID, 0L).let { if (it > 0L) it else parsed.reminderId }
+        val epochDay = intent.getLongExtra(EXTRA_EPOCH_DAY, 0L)
+        val triggerInstanceId = "$uniqueTag:${System.nanoTime()}"
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -62,12 +72,16 @@ class AlarmReceiver : BroadcastReceiver() {
                         putExtra(AlarmSoundService.EXTRA_MESSAGE, message)
                         putExtra(AlarmSoundService.EXTRA_NOTIFICATION_ID, notificationId)
                         putExtra(AlarmSoundService.EXTRA_UNIQUE_TAG, uniqueTag)
+                        putExtra(AlarmSoundService.EXTRA_TRIGGER_INSTANCE_ID, triggerInstanceId)
                         putExtra(AlarmSoundService.EXTRA_HOUR, hour)
                         putExtra(AlarmSoundService.EXTRA_MINUTE, minute)
                         putExtra(AlarmSoundService.EXTRA_SECOND, second)
                         putExtra(AlarmSoundService.EXTRA_SOUND_KEY, resolvedSoundKey)
                         putExtra(AlarmSoundService.EXTRA_SOUND_URI, resolvedSoundUri)
-                        putExtra(AlarmSoundService.EXTRA_TARGET_TYPE, targetType)
+                        putExtra(AlarmSoundService.EXTRA_TARGET_TYPE, resolvedTargetType)
+                        putExtra(AlarmSoundService.EXTRA_TARGET_ID, targetId)
+                        putExtra(AlarmSoundService.EXTRA_REMINDER_ID, reminderId)
+                        putExtra(AlarmSoundService.EXTRA_EPOCH_DAY, epochDay)
                     }
                     val started = runCatching {
                         ContextCompat.startForegroundService(appContext, serviceIntent)
@@ -84,7 +98,13 @@ class AlarmReceiver : BroadcastReceiver() {
                                 context = appContext,
                                 notificationId = notificationId,
                                 title = title,
-                                body = message
+                                body = message,
+                                uniqueTag = uniqueTag,
+                                triggerInstanceId = triggerInstanceId,
+                                targetType = resolvedTargetType,
+                                targetId = targetId,
+                                reminderId = reminderId,
+                                epochDay = epochDay
                             )
                         }
                     }
@@ -102,7 +122,10 @@ class AlarmReceiver : BroadcastReceiver() {
                         second = second,
                         alarmSoundKey = resolvedSoundKey,
                         alarmSoundUri = resolvedSoundUri,
-                        targetType = targetType
+                        targetType = resolvedTargetType,
+                        targetId = targetId,
+                        reminderId = reminderId,
+                        epochDay = if (epochDay > 0L) epochDay + 1L else 0L
                     )
                 } else if (!uniqueTag.startsWith("snooze_")) {
                     // Mark fired one-time DB reminder disabled cleanly
@@ -142,5 +165,8 @@ class AlarmReceiver : BroadcastReceiver() {
         const val EXTRA_SOUND_KEY = "extra_sound_key"
         const val EXTRA_SOUND_URI = "extra_sound_uri"
         const val EXTRA_TARGET_TYPE = "extra_target_type"
+        const val EXTRA_TARGET_ID = "extra_target_id"
+        const val EXTRA_REMINDER_ID = "extra_reminder_id"
+        const val EXTRA_EPOCH_DAY = "extra_epoch_day"
     }
 }

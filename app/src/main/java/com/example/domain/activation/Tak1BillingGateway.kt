@@ -119,6 +119,7 @@ data class Tak1BillingAvailability(
     val isConfigured: Boolean,
     val isReady: Boolean,
     val isLoadingProduct: Boolean = false,
+    val isTestMode: Boolean = false,
     val productDetails: Tak1ProductDetails? = null,
     val statusMessage: String,
     val errorKind: Tak1BillingErrorKind? = null,

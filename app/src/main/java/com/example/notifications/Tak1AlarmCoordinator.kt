@@ -232,7 +232,10 @@ class Tak1AlarmCoordinator(
                 second = cleanSecond,
                 alarmSoundKey = soundKey,
                 alarmSoundUri = soundUri,
-                targetType = TARGET_CUSTOM
+                targetType = TARGET_CUSTOM,
+                targetId = targetId,
+                reminderId = insertedId,
+                epochDay = epochDay
             )
         } else {
             scheduler.scheduleOneTimeReminderWithStatus(
@@ -246,7 +249,9 @@ class Tak1AlarmCoordinator(
                 second = cleanSecond,
                 alarmSoundKey = soundKey,
                 alarmSoundUri = soundUri,
-                targetType = TARGET_CUSTOM
+                targetType = TARGET_CUSTOM,
+                targetId = targetId,
+                reminderId = insertedId
             )
         }
 
@@ -317,7 +322,10 @@ class Tak1AlarmCoordinator(
                     second = rem.second,
                     alarmSoundKey = rem.alarmSoundKey,
                     alarmSoundUri = rem.alarmSoundUri,
-                    targetType = normalizedType
+                    targetType = normalizedType,
+                    targetId = rem.targetId,
+                    reminderId = rem.id,
+                    epochDay = rem.epochDay
                 )
                 if (rem.workRequestUuid != token) {
                     repository.updateReminderWorkToken(rem.id, token)
@@ -342,7 +350,9 @@ class Tak1AlarmCoordinator(
                         second = rem.second,
                         alarmSoundKey = rem.alarmSoundKey,
                         alarmSoundUri = rem.alarmSoundUri,
-                        targetType = normalizedType
+                        targetType = normalizedType,
+                        targetId = rem.targetId,
+                        reminderId = rem.id
                     )
                     if (rem.workRequestUuid != token) {
                         repository.updateReminderWorkToken(rem.id, token)
@@ -389,7 +399,9 @@ class Tak1AlarmCoordinator(
                 second = cleanSecond,
                 alarmSoundKey = soundKey,
                 alarmSoundUri = soundUri,
-                targetType = normalizedType
+                targetType = normalizedType,
+                targetId = targetId,
+                epochDay = epochDay
             )
         } else {
             scheduler.scheduleOneTimeReminderWithStatus(
@@ -403,7 +415,8 @@ class Tak1AlarmCoordinator(
                 second = cleanSecond,
                 alarmSoundKey = soundKey,
                 alarmSoundUri = soundUri,
-                targetType = normalizedType
+                targetType = normalizedType,
+                targetId = targetId
             )
         }
 
@@ -470,6 +483,32 @@ class Tak1AlarmCoordinator(
                 TARGET_DAILY_PLAN -> DAILY_PLAN_NOTIFICATION_ID
                 else -> 50_000 + (reminderId.toInt() and 0x3FFF)
             }
+        }
+
+        data class ParsedAlarmTarget(
+            val targetType: String,
+            val targetId: Long,
+            val reminderId: Long
+        )
+
+        fun parseTargetFromTag(uniqueTag: String?): ParsedAlarmTarget {
+            val raw = uniqueTag?.trim().orEmpty().removePrefix("snooze_")
+            if (raw == DAILY_SUMMARY_TAG) {
+                return ParsedAlarmTarget(TARGET_DAILY_PLAN, DAILY_PLAN_TARGET_ID, 0L)
+            }
+            val parts = raw.split("_", limit = 2)
+            if (parts.size == 2) {
+                val id = parts[1].toLongOrNull() ?: 0L
+                return when (parts[0].uppercase(Locale.ROOT)) {
+                    "GOAL" -> ParsedAlarmTarget(TARGET_GOAL, id, 0L)
+                    "HABIT" -> ParsedAlarmTarget(TARGET_HABIT, id, 0L)
+                    "ACTIVITY" -> ParsedAlarmTarget(TARGET_ACTIVITY, id, 0L)
+                    "ROUTINE" -> ParsedAlarmTarget(TARGET_ROUTINE, id, 0L)
+                    "REMINDER" -> ParsedAlarmTarget(TARGET_CUSTOM, 0L, id)
+                    else -> ParsedAlarmTarget(TARGET_CUSTOM, 0L, 0L)
+                }
+            }
+            return ParsedAlarmTarget(TARGET_CUSTOM, 0L, 0L)
         }
     }
 }

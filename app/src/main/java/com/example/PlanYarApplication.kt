@@ -12,8 +12,8 @@ import com.example.data.activation.Tak1ActivationRepository
 import com.example.domain.OfflineAssistantEngine
 import com.example.domain.activation.Tak1ActivationVerifier
 import com.example.domain.activation.Tak1BillingGateway
-import com.example.domain.activation.UnconfiguredTak1BillingGateway
 import com.example.domain.activation.MyketTak1BillingGateway
+import com.example.domain.activation.SandboxMyketTak1BillingGateway
 import com.example.domain.assistant.AIAvailabilityManager
 import com.example.domain.assistant.AIEngine
 import com.example.domain.assistant.AIProvider
@@ -87,9 +87,13 @@ class PlanYarApplication : Application() {
 
     val activationVerifier: Tak1ActivationVerifier by lazy { Tak1ActivationVerifier() }
     val billingGateway: Tak1BillingGateway by lazy {
-        MyketTak1BillingGateway(
+        SandboxMyketTak1BillingGateway(
             context = this,
-            activityProvider = { currentResumedActivity }
+            delegate = MyketTak1BillingGateway(
+                context = this,
+                activityProvider = { currentResumedActivity }
+            ),
+            forceTestMode = true
         )
     }
     val activationRepository: Tak1ActivationRepository by lazy {

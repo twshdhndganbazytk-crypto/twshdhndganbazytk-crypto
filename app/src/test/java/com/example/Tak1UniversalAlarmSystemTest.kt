@@ -7,6 +7,9 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -61,6 +64,8 @@ import com.example.features.activities.ActivityFormScreen
 import com.example.features.drawer.SettingsScreen
 import com.example.features.goals.GoalFormScreen
 import com.example.features.habits.HabitFormScreen
+import com.example.navigation.PlanYarApp
+import com.example.notifications.AlarmPlaybackStateStore
 import com.example.notifications.AlarmReceiver
 import com.example.notifications.AlarmSoundOption
 import com.example.notifications.AlarmSoundService
@@ -72,6 +77,7 @@ import com.example.presentation.PlannerViewModel
 import com.example.ui.theme.PlanYarTheme
 import com.example.utilities.JalaliCalendar
 import com.example.utilities.ServiceAvailabilityProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -92,6 +98,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowMediaPlayer
+import org.robolectric.shadows.util.DataSource
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -113,6 +121,8 @@ class Tak1UniversalAlarmSystemTest {
     @Before
     fun setup() {
         context = ApplicationProvider.getApplicationContext()
+        AlarmPlaybackStateStore.clearAllForTesting(context)
+        AlarmSoundService.activeInstance = null
         Shadows.shadowOf(context.applicationContext as Application)
             .grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
 
@@ -183,6 +193,8 @@ class Tak1UniversalAlarmSystemTest {
 
     @After
     fun tearDown() {
+        AlarmSoundService.activeInstance = null
+        AlarmPlaybackStateStore.clearAllForTesting(context)
         db.close()
         tempDbFiles.forEach { it.delete() }
     }
@@ -1029,5 +1041,351 @@ class Tak1UniversalAlarmSystemTest {
         assertTrue(errMsg.contains("POST_NOTIFICATIONS"))
         assertTrue(db.activityDao().getAllOnce().any { it.title == "مطالعه زبان" && it.reminderEnabled })
         assertTrue(db.reminderDao().getAllOnce().any { it.title == "مطالعه زبان" && it.hour == 13 && it.minute == 30 })
+    }
+
+    private fun registerPlayableTestAlarmUri(): Uri {
+        val uri = Uri.parse("content://media/internal/audio/media/tak1_test_alarm_${System.nanoTime()}")
+        RingtoneManager.setActualDefaultRingtoneUri(context, RingtoneManager.TYPE_ALARM, uri)
+        ShadowMediaPlayer.addMediaInfo(
+            DataSource.toDataSource(context, uri),
+            ShadowMediaPlayer.MediaInfo(10_000, 10)
+        )
+        return uri
+    }
+
+    @Test
+    fun notificationTap_stopsMediaPlayerReleasesAudioStopsServiceCancelsNotificationAndIsIdempotent(): Unit = runBlocking {
+        val testUri = registerPlayableTestAlarmUri()
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val shadowAlarm = Shadows.shadowOf(alarmManager)
+        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val shadowNotifManager = Shadows.shadowOf(notificationManager)
+        val today = JalaliCalendar.todayEpochDay()
+
+        val activityId = db.activityDao().insert(
+            ActivityTaskEntity(
+                title = "مطالعه زبان",
+                dateEpochDay = today,
+                reminderEnabled = true,
+                reminderHour = 13,
+                reminderMinute = 30,
+                reminderSecond = 0,
+                reminderEpochDay = today,
+                alarmSoundKey = AlarmSoundOption.CUSTOM_URI.key,
+                alarmSoundUri = testUri.toString()
+            )
+        )
+        val futureActivityId = db.activityDao().insert(
+            ActivityTaskEntity(
+                title = "ورزش عصر",
+                dateEpochDay = today + 1L,
+                reminderEnabled = true,
+                reminderHour = 18,
+                reminderMinute = 0,
+                reminderEpochDay = today + 1L
+            )
+        )
+        val activity = db.activityDao().getByIdOnce(activityId)!!
+        val futureActivity = db.activityDao().getByIdOnce(futureActivityId)!!
+        alarmCoordinator.scheduleActivityReminder(activity)
+        alarmCoordinator.scheduleActivityReminder(futureActivity)
+
+        val expectedNotifId = Tak1AlarmCoordinator.notificationIdFor(
+            Tak1AlarmCoordinator.TARGET_ACTIVITY,
+            activityId,
+            0L
+        )
+        val futureUniqueTag = Tak1AlarmCoordinator.uniqueTagFor(
+            Tak1AlarmCoordinator.TARGET_ACTIVITY,
+            futureActivityId,
+            0L
+        )
+
+        val triggerIntent = Intent(context, AlarmReceiver::class.java).apply {
+            action = AlarmReceiver.ACTION_TRIGGER_REMINDER
+            putExtra(AlarmReceiver.EXTRA_TITLE, "مطالعه زبان")
+            putExtra(AlarmReceiver.EXTRA_MESSAGE, "زمان انجام فعالیت مطالعه زبان")
+            putExtra(AlarmReceiver.EXTRA_NOTIFICATION_ID, expectedNotifId)
+            putExtra(AlarmReceiver.EXTRA_UNIQUE_TAG, "activity_$activityId")
+            putExtra(AlarmReceiver.EXTRA_TARGET_TYPE, Tak1AlarmCoordinator.TARGET_ACTIVITY)
+            putExtra(AlarmReceiver.EXTRA_TARGET_ID, activityId)
+            putExtra(AlarmReceiver.EXTRA_EPOCH_DAY, today)
+            putExtra(AlarmReceiver.EXTRA_SOUND_KEY, AlarmSoundOption.CUSTOM_URI.key)
+            putExtra(AlarmReceiver.EXTRA_SOUND_URI, testUri.toString())
+        }
+        AlarmReceiver().onReceive(context, triggerIntent)
+
+        val appShadow = Shadows.shadowOf(context.applicationContext as Application)
+        var capturedServiceIntent: Intent? = null
+        repeat(80) {
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (capturedServiceIntent == null) {
+                capturedServiceIntent = appShadow.nextStartedService
+            }
+            if (capturedServiceIntent != null) return@repeat
+            delay(20)
+        }
+        val serviceIntent = capturedServiceIntent!!
+        val serviceController = Robolectric.buildService(AlarmSoundService::class.java, serviceIntent)
+            .create()
+        serviceController.startCommand(0, 1)
+        val service = serviceController.get()
+        val player = service.currentMediaPlayerForTesting()
+        assertNotNull("Expected active MediaPlayer while alarm is ringing", player)
+        assertTrue("Expected MediaPlayer to be actively playing", service.isAudioPlayingForTesting())
+        assertEquals(ShadowMediaPlayer.State.STARTED, Shadows.shadowOf(player).state)
+
+        val notif = shadowNotifManager.getNotification(expectedNotifId)
+        assertNotNull("Expected alarm notification to be displayed", notif)
+        assertEquals("مطالعه زبان", notif.extras.getString(Notification.EXTRA_TITLE))
+        val actionTitles = notif.actions?.map { it.title.toString() }.orEmpty()
+        assertTrue(actionTitles.contains("توقف"))
+        assertTrue(actionTitles.contains("تعویق ۵ دقیقه‌ای"))
+
+        val tapIntent = Shadows.shadowOf(notif.contentIntent).savedIntent
+        assertEquals(AlarmSoundService.ACTION_NOTIFICATION_TAP, tapIntent.action)
+        assertEquals(Tak1AlarmCoordinator.TARGET_ACTIVITY, tapIntent.getStringExtra(AlarmSoundService.EXTRA_TARGET_TYPE))
+        assertEquals(activityId, tapIntent.getLongExtra(AlarmSoundService.EXTRA_TARGET_ID, -1L))
+
+        // Tapping notification launches MainActivity -> immediately stops & releases audio, stops service, cancels notification
+        val activityController = Robolectric.buildActivity(MainActivity::class.java, tapIntent)
+            .create()
+            .start()
+            .resume()
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        assertFalse("Expected audio playback stopped on notification tap", service.isAudioPlayingForTesting())
+        assertFalse("Expected MediaPlayer not playing after notification tap", player!!.isPlaying)
+        assertEquals(ShadowMediaPlayer.State.END, Shadows.shadowOf(player).state)
+        assertTrue(Shadows.shadowOf(service).isForegroundStopped)
+        assertTrue(Shadows.shadowOf(service).isStoppedBySelf)
+        assertEquals(null, shadowNotifManager.getNotification(expectedNotifId))
+        assertEquals(null, AlarmSoundService.activeInstance)
+
+        // Saved activity and future independent alarms MUST remain intact
+        assertNotNull(db.activityDao().getByIdOnce(activityId))
+        assertTrue(
+            shadowAlarm.scheduledAlarms.any {
+                Shadows.shadowOf(it.operation).savedIntent.data?.toString() == "tak1://alarm/$futureUniqueTag"
+            }
+        )
+
+        // Repeated tap & accidental service redelivery of same dismissed instance MUST be idempotent
+        activityController.newIntent(tapIntent)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        val replayController = Robolectric.buildService(AlarmSoundService::class.java, serviceIntent).create()
+        replayController.startCommand(0, 2)
+        val replayedService = replayController.get()
+        assertFalse("Already-tapped alarm must NEVER restart playback", replayedService.isAudioPlayingForTesting())
+        assertEquals(null, shadowNotifManager.getNotification(expectedNotifId))
+        activityController.pause().stop().destroy()
+    }
+
+    @Test
+    fun notificationTap_opensCorrectActivityDetailsAndGoalDetailsInComposeWithoutDeletingRecords(): Unit = runBlocking {
+        val today = JalaliCalendar.todayEpochDay()
+        val prefsRepo = UserPreferencesRepository(context)
+        prefsRepo.setOnboardingCompleted(true)
+
+        val activityId = db.activityDao().insert(
+            ActivityTaskEntity(
+                title = "مطالعه زبان آلمانی",
+                description = "فصل سوم کتاب",
+                dateEpochDay = today,
+                reminderEnabled = true,
+                reminderHour = 13,
+                reminderMinute = 30,
+                reminderEpochDay = today
+            )
+        )
+        val goalId = db.goalDao().insert(
+            GoalEntity(
+                title = "یادگیری زبان انگلیسی",
+                description = "رسیدن به سطح پیشرفته",
+                startEpochDay = today,
+                reminderEnabled = true,
+                reminderHour = 19,
+                reminderMinute = 0,
+                reminderEpochDay = today
+            )
+        )
+
+        val fakeAvailability = object : ServiceAvailabilityProvider {
+            override val isAvailable: StateFlow<Boolean> = MutableStateFlow(false)
+            override fun refresh(): Boolean = false
+        }
+        val vm = PlannerViewModel(
+            repository = repository,
+            preferencesRepository = prefsRepo,
+            reminderScheduler = reminderScheduler,
+            conversationEngine = conversationEngine,
+            availabilityProvider = fakeAvailability,
+            appContext = context,
+            alarmCoordinator = alarmCoordinator
+        )
+
+        composeTestRule.setContent {
+            val uiState by vm.uiState.collectAsStateWithLifecycle()
+            PlanYarTheme {
+                PlanYarApp(
+                    viewModel = vm,
+                    state = uiState,
+                    onExitApp = {}
+                )
+            }
+        }
+        repeat(40) {
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (!vm.uiState.value.isLoading && vm.uiState.value.activities.isNotEmpty()) return@repeat
+            delay(25)
+        }
+        composeTestRule.waitForIdle()
+
+        val actNotifId = Tak1AlarmCoordinator.notificationIdFor(Tak1AlarmCoordinator.TARGET_ACTIVITY, activityId, 0L)
+        val actTapIntent = Shadows.shadowOf(
+            com.example.notifications.NotificationHelper.createAlarmNotificationTapPendingIntent(
+                context = context,
+                notificationId = actNotifId,
+                uniqueTag = "activity_$activityId",
+                triggerInstanceId = "activity_$activityId:1",
+                targetType = Tak1AlarmCoordinator.TARGET_ACTIVITY,
+                targetId = activityId,
+                epochDay = today
+            )
+        ).savedIntent
+        vm.handleAlarmNotificationIntent(actTapIntent)
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("ویرایش فعالیت").assertIsDisplayed()
+        composeTestRule.onNodeWithText("مطالعه زبان آلمانی").assertIsDisplayed()
+
+        val goalNotifId = Tak1AlarmCoordinator.notificationIdFor(Tak1AlarmCoordinator.TARGET_GOAL, goalId, 0L)
+        val goalTapIntent = Shadows.shadowOf(
+            com.example.notifications.NotificationHelper.createAlarmNotificationTapPendingIntent(
+                context = context,
+                notificationId = goalNotifId,
+                uniqueTag = "goal_$goalId",
+                triggerInstanceId = "goal_$goalId:2",
+                targetType = Tak1AlarmCoordinator.TARGET_GOAL,
+                targetId = goalId,
+                epochDay = today
+            )
+        ).savedIntent
+        vm.handleAlarmNotificationIntent(goalTapIntent)
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("جزئیات هدف").assertIsDisplayed()
+        composeTestRule.onNodeWithText("یادگیری زبان انگلیسی").assertIsDisplayed()
+
+        // Verify records were preserved
+        assertNotNull(db.activityDao().getByIdOnce(activityId))
+        assertNotNull(db.goalDao().getByIdOnce(goalId))
+    }
+
+    @Test
+    fun notificationTap_whenProcessWasClosed_marksDismissedCancelsNotificationAndBlocksRestart() {
+        val testUri = registerPlayableTestAlarmUri()
+        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val shadowNotifManager = Shadows.shadowOf(notificationManager)
+        val notifId = 30_444
+        val instanceId = "activity_444:closed_process"
+
+        val serviceIntent = Intent(context, AlarmSoundService::class.java).apply {
+            putExtra(AlarmSoundService.EXTRA_TITLE, "جلسه تیم")
+            putExtra(AlarmSoundService.EXTRA_MESSAGE, "زمان جلسه تیم")
+            putExtra(AlarmSoundService.EXTRA_NOTIFICATION_ID, notifId)
+            putExtra(AlarmSoundService.EXTRA_UNIQUE_TAG, "activity_444")
+            putExtra(AlarmSoundService.EXTRA_TRIGGER_INSTANCE_ID, instanceId)
+            putExtra(AlarmSoundService.EXTRA_TARGET_TYPE, Tak1AlarmCoordinator.TARGET_ACTIVITY)
+            putExtra(AlarmSoundService.EXTRA_TARGET_ID, 444L)
+            putExtra(AlarmSoundService.EXTRA_SOUND_KEY, AlarmSoundOption.CUSTOM_URI.key)
+            putExtra(AlarmSoundService.EXTRA_SOUND_URI, testUri.toString())
+        }
+        val firstService = Robolectric.buildService(AlarmSoundService::class.java, serviceIntent).create()
+        firstService.startCommand(0, 1)
+        assertTrue(firstService.get().isAudioPlayingForTesting())
+        val notif = shadowNotifManager.getNotification(notifId)
+        assertNotNull(notif)
+        val tapIntent = Shadows.shadowOf(notif.contentIntent).savedIntent
+
+        // Simulate app process / service reference lost before notification tap
+        firstService.get().currentMediaPlayerForTesting()?.release()
+        AlarmSoundService.activeInstance = null
+
+        val activityController = Robolectric.buildActivity(MainActivity::class.java, tapIntent)
+            .create()
+            .start()
+            .resume()
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        assertEquals(null, shadowNotifManager.getNotification(notifId))
+        assertTrue(AlarmPlaybackStateStore.isDismissed(context, instanceId))
+
+        // Even if Android attempts to recreate the service with the same alarm intent, it stays silent
+        val recreatedService = Robolectric.buildService(AlarmSoundService::class.java, serviceIntent).create()
+        recreatedService.startCommand(0, 1)
+        assertFalse(recreatedService.get().isAudioPlayingForTesting())
+        assertEquals(null, shadowNotifManager.getNotification(notifId))
+        activityController.pause().stop().destroy()
+    }
+
+    @Test
+    fun multipleActiveAlarms_tappingOneNotificationOnlyStopsThatAlarmAndKeepsSecondAlarmRinging() {
+        val testUri = registerPlayableTestAlarmUri()
+        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val shadowNotifManager = Shadows.shadowOf(notificationManager)
+
+        val intentA = Intent(context, AlarmSoundService::class.java).apply {
+            putExtra(AlarmSoundService.EXTRA_TITLE, "یادآور اول")
+            putExtra(AlarmSoundService.EXTRA_MESSAGE, "پیام یادآور اول")
+            putExtra(AlarmSoundService.EXTRA_NOTIFICATION_ID, 30_001)
+            putExtra(AlarmSoundService.EXTRA_UNIQUE_TAG, "activity_1")
+            putExtra(AlarmSoundService.EXTRA_TRIGGER_INSTANCE_ID, "activity_1:100")
+            putExtra(AlarmSoundService.EXTRA_TARGET_TYPE, Tak1AlarmCoordinator.TARGET_ACTIVITY)
+            putExtra(AlarmSoundService.EXTRA_TARGET_ID, 1L)
+            putExtra(AlarmSoundService.EXTRA_SOUND_KEY, AlarmSoundOption.CUSTOM_URI.key)
+            putExtra(AlarmSoundService.EXTRA_SOUND_URI, testUri.toString())
+        }
+        val intentB = Intent(context, AlarmSoundService::class.java).apply {
+            putExtra(AlarmSoundService.EXTRA_TITLE, "یادآور دوم")
+            putExtra(AlarmSoundService.EXTRA_MESSAGE, "پیام یادآور دوم")
+            putExtra(AlarmSoundService.EXTRA_NOTIFICATION_ID, 30_002)
+            putExtra(AlarmSoundService.EXTRA_UNIQUE_TAG, "activity_2")
+            putExtra(AlarmSoundService.EXTRA_TRIGGER_INSTANCE_ID, "activity_2:200")
+            putExtra(AlarmSoundService.EXTRA_TARGET_TYPE, Tak1AlarmCoordinator.TARGET_ACTIVITY)
+            putExtra(AlarmSoundService.EXTRA_TARGET_ID, 2L)
+            putExtra(AlarmSoundService.EXTRA_SOUND_KEY, AlarmSoundOption.CUSTOM_URI.key)
+            putExtra(AlarmSoundService.EXTRA_SOUND_URI, testUri.toString())
+        }
+
+        val controller = Robolectric.buildService(AlarmSoundService::class.java, intentA).create()
+        controller.startCommand(0, 1)
+        controller.withIntent(intentB).startCommand(0, 2)
+
+        val service = controller.get()
+        assertEquals(setOf(30_001, 30_002), service.activeAlarmIds())
+        assertTrue(service.isAudioPlayingForTesting())
+        val notifA = shadowNotifManager.getNotification(30_001)
+        val notifB = shadowNotifManager.getNotification(30_002)
+        assertNotNull(notifA)
+        assertNotNull(notifB)
+
+        // Tap notification A -> cancels A only, keeps B ringing & foreground service alive!
+        val tapA = Shadows.shadowOf(notifA.contentIntent).savedIntent
+        AlarmSoundService.dismissAlarmFromNotificationTap(context, tapA)
+        assertEquals(null, shadowNotifManager.getNotification(30_001))
+        assertNotNull(shadowNotifManager.getNotification(30_002))
+        assertEquals(setOf(30_002), service.activeAlarmIds())
+        assertTrue("Second active alarm must keep ringing", service.isAudioPlayingForTesting())
+        assertFalse("Service must not stop while second alarm is active", Shadows.shadowOf(service).isStoppedBySelf)
+
+        // Tap notification B -> stops audio, releases player, cancels B, stops service!
+        val tapB = Shadows.shadowOf(notifB.contentIntent).savedIntent
+        AlarmSoundService.dismissAlarmFromNotificationTap(context, tapB)
+        assertEquals(null, shadowNotifManager.getNotification(30_002))
+        assertTrue(service.activeAlarmIds().isEmpty())
+        assertFalse(service.isAudioPlayingForTesting())
+        assertTrue(Shadows.shadowOf(service).isForegroundStopped)
+        assertTrue(Shadows.shadowOf(service).isStoppedBySelf)
     }
 }

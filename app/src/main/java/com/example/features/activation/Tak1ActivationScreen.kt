@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -151,6 +152,8 @@ fun Tak1ActivationScreen(
     var phoneInput by rememberSaveable { mutableStateOf(activationState.freeRequestPhone) }
     var codeInput by rememberSaveable { mutableStateOf("") }
     var referralCopied by remember { mutableStateOf(false) }
+    var showSandboxCheckoutDialog by remember { mutableStateOf(false) }
+    var sandboxCancelledNotice by remember { mutableStateOf<String?>(null) }
 
     // Collapsible drawer states (حالت کشویی برای خلوت و منظم ماندن صفحه)
     var isFreeStepsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -379,14 +382,23 @@ fun Tak1ActivationScreen(
 
                 if (selectedMethodTab == 1) {
                     item {
+                        val effectiveFeedback = feedbackMessage ?: sandboxCancelledNotice
+                        val effectiveIsError = if (feedbackMessage != null) isFeedbackError else sandboxCancelledNotice != null
                         PaidPermanentActionsCard(
                             billingAvailability = billingAvailability,
                             isActivated = activationState.isActivated,
                             activationType = activationState.activationType,
                             isPurchaseInProgress = isPurchaseInProgress,
-                            feedbackMessage = feedbackMessage,
-                            isFeedbackError = isFeedbackError,
-                            onAttemptPaidPurchase = onAttemptPaidPurchase,
+                            feedbackMessage = effectiveFeedback,
+                            isFeedbackError = effectiveIsError,
+                            onAttemptPaidPurchase = {
+                                if (billingAvailability.isTestMode) {
+                                    sandboxCancelledNotice = null
+                                    showSandboxCheckoutDialog = true
+                                } else {
+                                    onAttemptPaidPurchase()
+                                }
+                            },
                             onRestorePurchases = onRestorePurchases,
                             onOpenDigitalReceipt = onOpenDigitalReceipt,
                             onOpenPurchaseHistory = onOpenPurchaseHistory
@@ -710,6 +722,22 @@ fun Tak1ActivationScreen(
                         }
                     }
                 }
+            }
+
+            if (showSandboxCheckoutDialog) {
+                MyketSandboxCheckoutDialog(
+                    productTitle = billingAvailability.productDetails?.title ?: "هوش مصنوعی همراه تک۱",
+                    priceDisplay = billingAvailability.productDetails?.priceFormatted ?: "۲۴۵٬۰۰۰ تومان",
+                    onConfirm = {
+                        showSandboxCheckoutDialog = false
+                        sandboxCancelledNotice = null
+                        onAttemptPaidPurchase()
+                    },
+                    onCancel = {
+                        showSandboxCheckoutDialog = false
+                        sandboxCancelledNotice = "پرداخت آزمایشی توسط شما لغو شد."
+                    }
+                )
             }
         }
     }
@@ -1096,7 +1124,7 @@ private fun PaidPermanentShowcaseCard(
                         border = BorderStroke(1.dp, Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.5f))
                     ) {
                         Text(
-                            text = "مایکت",
+                            text = if (billingAvailability.isTestMode) "مایکت • آزمایشی" else "مایکت",
                             style = MaterialTheme.typography.labelSmall,
                             color = Tak1LuxuryColors.GoldBright,
                             fontWeight = FontWeight.Bold,
@@ -1296,6 +1324,34 @@ private fun PaidPermanentActionsCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (billingAvailability.isTestMode) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("paid_test_mode_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "حالت پرداخت آزمایشی مایکت فعال است",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Tak1LuxuryColors.GoldBright,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "بدون کسر وجه واقعی؛ پس از تأیید پرداخت آزمایشی، رسید دیجیتال نهایی به‌طور کامل نمایش داده می‌شود.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Tak1LuxuryColors.SilverPrimary
+                        )
+                    }
+                }
+            }
+
             if (isActivated && activationType == com.example.data.activation.Tak1ActivationType.PAID_PERMANENT) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -1341,8 +1397,29 @@ private fun PaidPermanentActionsCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("مشاهده رسید دیجیتال", fontWeight = FontWeight.Bold)
                 }
+
+                if (billingAvailability.isTestMode) {
+                    OutlinedButton(
+                        onClick = onAttemptPaidPurchase,
+                        enabled = !isPurchaseInProgress,
+                        border = BorderStroke(1.dp, Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("retest_paid_purchase_button")
+                    ) {
+                        Text(
+                            text = if (isPurchaseInProgress) "در حال اتصال به درگاه آزمایشی..." else "تست مجدد پرداخت و نمایش رسید",
+                            color = Tak1LuxuryColors.GoldBright,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             } else {
-                if (!billingAvailability.isReady || billingAvailability.configurationIssues.isNotEmpty()) {
+                if (!billingAvailability.isTestMode &&
+                    (!billingAvailability.isReady || billingAvailability.configurationIssues.isNotEmpty())
+                ) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = Tak1LuxuryColors.ObsidianElevated,
@@ -1407,7 +1484,7 @@ private fun PaidPermanentActionsCard(
                         Text("در حال اتصال به مایکت...", fontWeight = FontWeight.Bold)
                     } else {
                         Text(
-                            text = "خرید دائمی",
+                            text = if (billingAvailability.isTestMode) "خرید دائمی (آزمایشی)" else "خرید دائمی",
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -1438,6 +1515,89 @@ private fun PaidPermanentActionsCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun MyketSandboxCheckoutDialog(
+    productTitle: String,
+    priceDisplay: String,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit
+) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        AlertDialog(
+            onDismissRequest = onCancel,
+            containerColor = Tak1LuxuryColors.ObsidianCard,
+            titleContentColor = Tak1LuxuryColors.GoldBright,
+            textContentColor = Tak1LuxuryColors.SilverPrimary,
+            modifier = Modifier.testTag("myket_test_checkout_dialog"),
+            title = {
+                Text(
+                    text = "شبیه‌ساز درگاه پرداخت مایکت",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "این یک پرداخت آزمایشی است و هیچ مبلغ واقعی از حساب شما کسر نمی‌شود.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Tak1LuxuryColors.SilverMuted
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Tak1LuxuryColors.ObsidianElevated,
+                        border = BorderStroke(1.dp, Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("محصول:", style = MaterialTheme.typography.bodySmall, color = Tak1LuxuryColors.SilverMuted)
+                                Text(productTitle, style = MaterialTheme.typography.bodySmall, color = Tak1LuxuryColors.SilverPrimary, fontWeight = FontWeight.Bold)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("مبلغ آزمایشی:", style = MaterialTheme.typography.bodySmall, color = Tak1LuxuryColors.SilverMuted)
+                                Text(priceDisplay, style = MaterialTheme.typography.bodySmall, color = Tak1LuxuryColors.GoldBright, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = onConfirm,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Tak1LuxuryColors.GoldPrimary,
+                        contentColor = Tak1LuxuryColors.DeepObsidian
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("test_checkout_confirm_button")
+                ) {
+                    Text("تأیید و نمایش رسید", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = onCancel,
+                    border = BorderStroke(1.dp, Tak1LuxuryColors.HairlineBorder),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("test_checkout_cancel_button")
+                ) {
+                    Text("انصراف", color = Tak1LuxuryColors.SilverPrimary)
+                }
+            }
+        )
     }
 }
 

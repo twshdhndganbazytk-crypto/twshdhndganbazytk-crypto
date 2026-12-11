@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -59,23 +60,67 @@ object NotificationHelper {
         }
     }
 
+    fun createAlarmNotificationTapPendingIntent(
+        context: Context,
+        notificationId: Int,
+        uniqueTag: String,
+        triggerInstanceId: String?,
+        targetType: String,
+        targetId: Long,
+        reminderId: Long = 0L,
+        epochDay: Long = 0L
+    ): PendingIntent {
+        val cleanTag = uniqueTag.ifBlank { "alarm_$notificationId" }
+        val intent = Intent(context, MainActivity::class.java).apply {
+            action = AlarmSoundService.ACTION_NOTIFICATION_TAP
+            data = Uri.parse("tak1://alarm-tap/$cleanTag/$notificationId")
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(AlarmSoundService.EXTRA_NOTIFICATION_ID, notificationId)
+            putExtra(AlarmSoundService.EXTRA_UNIQUE_TAG, cleanTag)
+            if (!triggerInstanceId.isNullOrBlank()) {
+                putExtra(AlarmSoundService.EXTRA_TRIGGER_INSTANCE_ID, triggerInstanceId)
+            }
+            putExtra(AlarmSoundService.EXTRA_TARGET_TYPE, targetType)
+            putExtra(AlarmSoundService.EXTRA_TARGET_ID, targetId)
+            putExtra(AlarmSoundService.EXTRA_REMINDER_ID, reminderId)
+            putExtra(AlarmSoundService.EXTRA_EPOCH_DAY, epochDay)
+        }
+        val reqCode = (("tap:$cleanTag:$notificationId").hashCode() and 0x7FFFFFFF).coerceAtLeast(10_000)
+        return PendingIntent.getActivity(
+            context,
+            reqCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     fun showReminderNotification(
         context: Context,
         notificationId: Int,
         title: String,
-        body: String
+        body: String,
+        uniqueTag: String? = null,
+        triggerInstanceId: String? = null,
+        targetType: String = Tak1AlarmCoordinator.TARGET_CUSTOM,
+        targetId: Long = 0L,
+        reminderId: Long = 0L,
+        epochDay: Long = 0L
     ) {
         createNotificationChannel(context)
         if (!hasNotificationPermission(context)) return
 
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            notificationId,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val resolvedTag = uniqueTag ?: "reminder_$notificationId"
+        val pendingIntent = createAlarmNotificationTapPendingIntent(
+            context = context,
+            notificationId = notificationId,
+            uniqueTag = resolvedTag,
+            triggerInstanceId = triggerInstanceId,
+            targetType = targetType,
+            targetId = targetId,
+            reminderId = reminderId,
+            epochDay = epochDay
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)

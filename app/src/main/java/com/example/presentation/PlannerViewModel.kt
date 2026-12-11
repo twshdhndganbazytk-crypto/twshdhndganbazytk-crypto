@@ -42,6 +42,7 @@ import com.example.domain.assistant.OfflineAiSetupStatus
 import com.example.domain.assistant.ReviewEnergyLevel
 import com.example.domain.assistant.ReviewObstacle
 import android.content.Context
+import android.content.Intent
 import com.example.domain.support.HttpSupportMessagingGateway
 import com.example.domain.support.SupabaseRealtimeClient
 import com.example.domain.support.SupportBackendStatus
@@ -56,6 +57,7 @@ import com.example.domain.support.SupportRealtimeState
 import com.example.domain.support.SupportSendOutcome
 import com.example.domain.support.SupportSessionRefreshOutcome
 import com.example.notifications.AlarmPermissionStatus
+import com.example.notifications.AlarmSoundService
 import com.example.notifications.NotificationHelper
 import com.example.notifications.ReminderScheduler
 import com.example.notifications.Tak1AlarmCoordinator
@@ -81,6 +83,15 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
+
+data class AlarmNavigationTarget(
+    val targetType: String,
+    val targetId: Long,
+    val reminderId: Long,
+    val epochDay: Long,
+    val notificationId: Int,
+    val triggerInstanceId: String?
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlannerViewModel(
@@ -142,7 +153,7 @@ class PlannerViewModel(
     val modelDownloadState: StateFlow<ModelDownloadSnapshot> =
         modelDownloadManager?.state ?: MutableStateFlow(ModelDownloadSnapshot())
 
-    private val _feedback = MutableSharedFlow<ActionFeedback>()
+    private val _feedback = MutableSharedFlow<ActionFeedback>(extraBufferCapacity = 16)
     val feedback: SharedFlow<ActionFeedback> = _feedback.asSharedFlow()
 
     private val _showReviewDialog = MutableStateFlow(false)
@@ -189,6 +200,10 @@ class PlannerViewModel(
 
     private val _navigateToReceiptEvent = MutableSharedFlow<Tak1VerifiedPurchaseReceipt>(extraBufferCapacity = 1)
     val navigateToReceiptEvent: SharedFlow<Tak1VerifiedPurchaseReceipt> = _navigateToReceiptEvent.asSharedFlow()
+
+    private val _pendingAlarmNavigation = MutableStateFlow<AlarmNavigationTarget?>(null)
+    val pendingAlarmNavigation: StateFlow<AlarmNavigationTarget?> = _pendingAlarmNavigation.asStateFlow()
+    private var lastHandledAlarmTriggerInstanceId: String? = null
 
     init {
         viewModelScope.launch {
@@ -460,6 +475,13 @@ class PlannerViewModel(
             viewModelScope.launch {
                 preferencesRepository.setReviewDialogShown(true)
             }
+        }
+    }
+
+    fun markReviewPromptHandled() {
+        _showReviewDialog.value = false
+        viewModelScope.launch {
+            preferencesRepository.setReviewDialogShown(true)
         }
     }
 
@@ -2906,6 +2928,49 @@ class PlannerViewModel(
         viewModelScope.launch {
             repo.updateFreeRequestStatus(status)
         }
+    }
+
+    fun handleAlarmNotificationIntent(intent: Intent?) {
+        if (intent == null || intent.action != AlarmSoundService.ACTION_NOTIFICATION_TAP) return
+        val triggerInstanceId = intent.getStringExtra(AlarmSoundService.EXTRA_TRIGGER_INSTANCE_ID)
+        if (!triggerInstanceId.isNullOrBlank() && triggerInstanceId == lastHandledAlarmTriggerInstanceId) {
+            return
+        }
+        if (!triggerInstanceId.isNullOrBlank()) {
+            lastHandledAlarmTriggerInstanceId = triggerInstanceId
+        }
+
+        val uniqueTag = intent.getStringExtra(AlarmSoundService.EXTRA_UNIQUE_TAG)
+        val parsed = Tak1AlarmCoordinator.parseTargetFromTag(uniqueTag)
+        val rawType = intent.getStringExtra(AlarmSoundService.EXTRA_TARGET_TYPE)
+            ?: Tak1AlarmCoordinator.TARGET_CUSTOM
+        val resolvedType = if (
+            rawType == Tak1AlarmCoordinator.TARGET_CUSTOM &&
+            parsed.targetType != Tak1AlarmCoordinator.TARGET_CUSTOM
+        ) {
+            parsed.targetType
+        } else {
+            rawType
+        }
+        val targetId = intent.getLongExtra(AlarmSoundService.EXTRA_TARGET_ID, 0L)
+            .let { if (it > 0L) it else parsed.targetId }
+        val reminderId = intent.getLongExtra(AlarmSoundService.EXTRA_REMINDER_ID, 0L)
+            .let { if (it > 0L) it else parsed.reminderId }
+        val epochDay = intent.getLongExtra(AlarmSoundService.EXTRA_EPOCH_DAY, 0L)
+        val notificationId = intent.getIntExtra(AlarmSoundService.EXTRA_NOTIFICATION_ID, 88888)
+
+        _pendingAlarmNavigation.value = AlarmNavigationTarget(
+            targetType = resolvedType,
+            targetId = targetId,
+            reminderId = reminderId,
+            epochDay = epochDay,
+            notificationId = notificationId,
+            triggerInstanceId = triggerInstanceId
+        )
+    }
+
+    fun consumePendingAlarmNavigation() {
+        _pendingAlarmNavigation.value = null
     }
 
     override fun onCleared() {

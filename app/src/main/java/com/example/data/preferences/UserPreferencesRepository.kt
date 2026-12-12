@@ -89,6 +89,7 @@ data class UserPreferences(
     val firstLaunchTimestamp: Long = 0L,
     val reviewReminderScheduled: Boolean = false,
     val reviewDialogShown: Boolean = false,
+    val startupPermissionsPrompted: Boolean = false,
     val aiProviderId: String = "TAK1_PROXY_GROQ",
     val aiModelName: String = "llama-3.3-70b-versatile",
     val fallbackAiProviderId: String = "NONE",
@@ -121,6 +122,7 @@ class UserPreferencesRepository(private val context: Context) {
         val FIRST_LAUNCH_TIMESTAMP = longPreferencesKey("first_launch_timestamp")
         val REVIEW_REMINDER_SCHEDULED = booleanPreferencesKey("review_reminder_scheduled")
         val REVIEW_DIALOG_SHOWN = booleanPreferencesKey("review_dialog_shown")
+        val STARTUP_PERMISSIONS_PROMPTED = booleanPreferencesKey("startup_permissions_prompted")
         val AI_PROVIDER_ID = stringPreferencesKey("ai_provider_id")
         val AI_MODEL_NAME = stringPreferencesKey("ai_model_name")
         val FALLBACK_AI_PROVIDER_ID = stringPreferencesKey("fallback_ai_provider_id")
@@ -154,6 +156,7 @@ class UserPreferencesRepository(private val context: Context) {
             firstLaunchTimestamp = prefs[Keys.FIRST_LAUNCH_TIMESTAMP] ?: 0L,
             reviewReminderScheduled = prefs[Keys.REVIEW_REMINDER_SCHEDULED] ?: false,
             reviewDialogShown = prefs[Keys.REVIEW_DIALOG_SHOWN] ?: false,
+            startupPermissionsPrompted = prefs[Keys.STARTUP_PERMISSIONS_PROMPTED] ?: false,
             aiProviderId = prefs[Keys.AI_PROVIDER_ID] ?: "TAK1_PROXY_GROQ",
             aiModelName = prefs[Keys.AI_MODEL_NAME] ?: "llama-3.3-70b-versatile",
             fallbackAiProviderId = prefs[Keys.FALLBACK_AI_PROVIDER_ID] ?: "NONE",
@@ -258,6 +261,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setReviewDialogShown(shown: Boolean) {
         context.dataStore.edit { it[Keys.REVIEW_DIALOG_SHOWN] = shown }
+    }
+
+    suspend fun setStartupPermissionsPrompted(prompted: Boolean) {
+        context.dataStore.edit { it[Keys.STARTUP_PERMISSIONS_PROMPTED] = prompted }
     }
 
     suspend fun setAiConfiguration(

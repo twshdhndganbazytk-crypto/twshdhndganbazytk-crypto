@@ -105,7 +105,7 @@ import java.security.KeyPairGenerator
 import java.security.Signature
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w420dp-h1000dp")
+@Config(sdk = [36], qualifiers = "w420dp-h1000dp")
 class Tak1MyketPurchaseAndReceiptTest {
 
     @get:Rule
@@ -682,7 +682,6 @@ class Tak1MyketPurchaseAndReceiptTest {
                     PurchaseHistoryScreen(
                         receipts = listOf(receipt),
                         onOpenReceipt = { openedReceipt = it },
-                        onRestoreFromMyket = {},
                         onBack = { showHistory = false }
                     )
                 }
@@ -700,12 +699,15 @@ class Tak1MyketPurchaseAndReceiptTest {
 
         listNode.performScrollToNode(hasTestTag("paid_actions_card"))
         composeTestRule.onNodeWithTag("paid_purchase_button").performScrollTo().assertIsEnabled()
+        composeTestRule.onNodeWithText("سوابق خرید و بازیابی").assertDoesNotExist()
         composeTestRule.onNodeWithTag("paid_purchase_history_button").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         assertTrue(historyClicked)
 
-        // Verify PurchaseHistoryScreen displays persisted receipt item
+        // Verify PurchaseHistoryScreen displays persisted receipt item and NO restore UI
         composeTestRule.onNodeWithTag("purchase_history_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("history_restore_purchases_button").assertDoesNotExist()
+        composeTestRule.onNodeWithText("بازیابی خریدهای قبلی از مایکت").assertDoesNotExist()
         composeTestRule.onNodeWithText("ORD-HIST-1").assertIsDisplayed()
         composeTestRule.onNodeWithText("tok-hist-1").assertIsDisplayed()
         composeTestRule.onNodeWithText(receipt.effectiveInternalReceiptId).assertIsDisplayed()

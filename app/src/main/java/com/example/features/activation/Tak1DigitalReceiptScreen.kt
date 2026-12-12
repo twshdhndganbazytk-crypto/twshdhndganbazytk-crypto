@@ -272,7 +272,7 @@ fun Tak1DigitalReceiptScreen(
                                     textAlign = TextAlign.Center
                                 )
                                 Text(
-                                    text = "پس از خرید موفق یا بازیابی خرید قبلی از مایکت، رسید دیجیتال اختصاصی همراه تک۱ اینجا نمایش داده می‌شود.",
+                                    text = "پس از خرید موفق از مایکت، رسید دیجیتال اختصاصی همراه تک۱ اینجا نمایش داده می‌شود.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Tak1LuxuryColors.SilverMuted,
                                     textAlign = TextAlign.Center

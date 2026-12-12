@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -27,12 +25,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,12 +61,8 @@ import com.example.ui.theme.Tak1LuxuryColors
 @Composable
 fun PurchaseHistoryScreen(
     receipts: List<Tak1VerifiedPurchaseReceipt>,
-    isRestoring: Boolean = false,
-    statusMessage: String? = null,
-    isStatusError: Boolean = false,
     usePersianDigits: Boolean = true,
     onOpenReceipt: (Tak1VerifiedPurchaseReceipt) -> Unit,
-    onRestoreFromMyket: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -160,41 +152,7 @@ fun PurchaseHistoryScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item {
-                    OutlinedButton(
-                        onClick = onRestoreFromMyket,
-                        enabled = !isRestoring,
-                        border = BorderStroke(1.dp, Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.6f)),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("history_restore_purchases_button")
-                    ) {
-                        if (isRestoring) {
-                            CircularProgressIndicator(
-                                color = Tak1LuxuryColors.GoldBright,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = null,
-                                tint = Tak1LuxuryColors.GoldBright,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (isRestoring) "در حال استعلام از مایکت..." else "بازیابی خریدهای قبلی از مایکت",
-                            color = Tak1LuxuryColors.GoldBright,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                val noticeToDisplay = localNotice ?: statusMessage?.let { it to isStatusError }
+                val noticeToDisplay = localNotice
                 if (noticeToDisplay != null) {
                     val (msg, err) = noticeToDisplay
                     item {
@@ -247,7 +205,7 @@ fun PurchaseHistoryScreen(
                                     textAlign = TextAlign.Center
                                 )
                                 Text(
-                                    text = "اگر قبلاً نسخه دائمی همراه تک۱ را در مایکت خریداری کرده‌اید، از دکمه «بازیابی خریدهای قبلی از مایکت» استفاده کنید.",
+                                    text = "پس از خرید دائمی نسخه ویژه از مایکت، رسید تأییدشده شما در این بخش ذخیره و قابل مشاهده خواهد بود.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Tak1LuxuryColors.SilverMuted,
                                     textAlign = TextAlign.Center

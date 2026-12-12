@@ -47,6 +47,7 @@ import com.example.components.PlanYarBottomNavigation
 import com.example.components.PlanYarDrawerSheet
 import com.example.components.QuickCreateBottomSheet
 import com.example.components.ReviewDialog
+import com.example.components.StartupPermissionsDialog
 import com.example.features.activation.PurchaseHistoryScreen
 import com.example.features.activation.Tak1ActivationScreen
 import com.example.features.activation.Tak1DigitalReceiptScreen
@@ -69,6 +70,7 @@ import com.example.features.onboarding.OnboardingScreen
 import com.example.features.routines.RoutinesScreen
 import com.example.features.stats.StatisticsScreen
 import com.example.features.today.TodayScreen
+import com.example.notifications.AlarmPermissionHelper
 import com.example.notifications.NotificationHelper
 import com.example.notifications.Tak1AlarmCoordinator
 import com.example.presentation.ActionFeedback
@@ -96,9 +98,17 @@ fun PlanYarApp(
     var activeToast by remember { mutableStateOf<ActionFeedback?>(null) }
     var pendingGoalIdForActivity by remember { mutableStateOf<Long?>(null) }
 
+    var showStartupPermissionsDialog by remember { mutableStateOf(false) }
+    var autoNotifLaunchedOnEntry by remember { mutableStateOf(false) }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-        onResult = { }
+        onResult = {
+            if (!AlarmPermissionHelper.inspect(context).hasAnyIssue) {
+                showStartupPermissionsDialog = false
+                viewModel.markStartupPermissionsPrompted()
+            }
+        }
     )
 
     LaunchedEffect(Unit) {
@@ -111,16 +121,6 @@ fun PlanYarApp(
         if (activeToast != null) {
             delay(3200L)
             activeToast = null
-        }
-    }
-
-    // Request POST_NOTIFICATIONS smoothly once onboarding is complete on Android 13+
-    LaunchedEffect(state.preferences.onboardingCompleted) {
-        if (state.preferences.onboardingCompleted &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            !NotificationHelper.hasNotificationPermission(context)
-        ) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -168,9 +168,33 @@ fun PlanYarApp(
     val pendingAlarmNav by viewModel.pendingAlarmNavigation.collectAsStateWithLifecycle()
     val startRoute = if (state.preferences.onboardingCompleted) Routes.MAIN else Routes.ONBOARDING
 
+    // Request all required permissions (notifications, exact alarm, battery exemption) on first entry
+    LaunchedEffect(state.isLoading, state.preferences.startupPermissionsPrompted) {
+        if (state.isLoading || state.preferences.startupPermissionsPrompted) {
+            showStartupPermissionsDialog = false
+            return@LaunchedEffect
+        }
+        if (pendingAlarmNav != null) return@LaunchedEffect
+
+        val permStatus = AlarmPermissionHelper.inspect(context)
+        if (!permStatus.hasAnyIssue) {
+            viewModel.markStartupPermissionsPrompted()
+        } else {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !permStatus.notificationsAllowed &&
+                !autoNotifLaunchedOnEntry
+            ) {
+                autoNotifLaunchedOnEntry = true
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            showStartupPermissionsDialog = true
+        }
+    }
+
     LaunchedEffect(pendingAlarmNav) {
         val navTarget = pendingAlarmNav ?: return@LaunchedEffect
         viewModel.consumePendingAlarmNavigation()
+        showStartupPermissionsDialog = false
         showQuickCreateSheet = false
         showAssistantSheet = false
         isAssistantExpanded = false
@@ -612,7 +636,6 @@ fun PlanYarApp(
                         onSubmitCode = { phone, code -> viewModel.submitActivationCode(phone, code) },
                         onAttemptPaidPurchase = { viewModel.attemptPaidActivation() },
                         onRetryFetchProduct = { viewModel.refreshBillingProductInfo() },
-                        onRestorePurchases = { viewModel.restorePurchasesFromMyket(openReceiptIfFound = true) },
                         onOpenPurchaseHistory = { navController.navigate(Routes.PURCHASE_HISTORY) },
                         onRefreshCooldown = { viewModel.refreshActivationCooldown() },
                         onOpenFreeActivationSupport = { navController.navigate(Routes.DRAWER_SUPPORT_FREE_AI) },
@@ -739,7 +762,6 @@ fun PlanYarApp(
                     onOpenCategories = { navController.navigate(Routes.CATEGORIES) },
                     onOpenThemeCustomization = { navController.navigate(Routes.THEME_CUSTOMIZATION) },
                     onOpenSupport = { navController.navigate(Routes.SUPPORT) },
-                    onTestNotification = { viewModel.sendTestNotification() },
                     onSaveDailySummaryReminder = { enabled, hour, minute, second, soundKey, soundUri ->
                         viewModel.setDailySummaryReminder(enabled, hour, minute, second, soundKey, soundUri)
                     },
@@ -802,7 +824,6 @@ fun PlanYarApp(
                     onSubmitCode = { phone, code -> viewModel.submitActivationCode(phone, code) },
                     onAttemptPaidPurchase = { viewModel.attemptPaidActivation() },
                     onRetryFetchProduct = { viewModel.refreshBillingProductInfo() },
-                    onRestorePurchases = { viewModel.restorePurchasesFromMyket(openReceiptIfFound = true) },
                     onOpenPurchaseHistory = { navController.navigate(Routes.PURCHASE_HISTORY) },
                     onRefreshCooldown = { viewModel.refreshActivationCooldown() },
                     onOpenFreeActivationSupport = { navController.navigate(Routes.DRAWER_SUPPORT_FREE_AI) },
@@ -830,15 +851,11 @@ fun PlanYarApp(
             composable(Routes.PURCHASE_HISTORY) {
                 PurchaseHistoryScreen(
                     receipts = purchaseReceipts,
-                    isRestoring = isPurchaseInProgress,
-                    statusMessage = activationFeedback,
-                    isStatusError = isActivationFeedbackError,
                     usePersianDigits = state.preferences.usePersianDigits,
                     onOpenReceipt = { receipt ->
                         viewModel.selectReceiptForViewing(receipt)
                         navController.navigate(Routes.DIGITAL_RECEIPT)
                     },
-                    onRestoreFromMyket = { viewModel.restorePurchasesFromMyket(openReceiptIfFound = true) },
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -911,7 +928,6 @@ fun PlanYarApp(
                             onSubmitCode = { phone, code -> viewModel.submitActivationCode(phone, code) },
                             onAttemptPaidPurchase = { viewModel.attemptPaidActivation() },
                             onRetryFetchProduct = { viewModel.refreshBillingProductInfo() },
-                            onRestorePurchases = { viewModel.restorePurchasesFromMyket(openReceiptIfFound = true) },
                             onOpenPurchaseHistory = {
                                 isAssistantExpanded = false
                                 showAssistantSheet = false
@@ -1049,6 +1065,20 @@ fun PlanYarApp(
                     )
                 }
             }
+        }
+
+        // First-entry permissions request dialog (notifications, exact alarm, battery exemption)
+        if (showStartupPermissionsDialog && !showReview) {
+            StartupPermissionsDialog(
+                onComplete = {
+                    showStartupPermissionsDialog = false
+                    viewModel.markStartupPermissionsPrompted()
+                },
+                onDismiss = {
+                    showStartupPermissionsDialog = false
+                    viewModel.markStartupPermissionsPrompted()
+                }
+            )
         }
 
         // In-app review dialog

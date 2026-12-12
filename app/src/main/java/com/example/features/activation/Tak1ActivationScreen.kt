@@ -6,16 +6,25 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,19 +47,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.WorkspacePremium
@@ -79,8 +91,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -110,6 +125,8 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarningOrange
 import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.sin
 
 object Tak1RedBankConfig {
     const val DOWNLOAD_URL = "https://red-bank.ir/download/"
@@ -133,7 +150,6 @@ fun Tak1ActivationScreen(
     onSubmitCode: (phone: String, code: String) -> Unit,
     onAttemptPaidPurchase: () -> Unit,
     onRetryFetchProduct: () -> Unit = {},
-    onRestorePurchases: () -> Unit = {},
     onOpenPurchaseHistory: () -> Unit = {},
     onRefreshCooldown: () -> Unit,
     onOpenFreeActivationSupport: () -> Unit,
@@ -298,31 +314,43 @@ fun Tak1ActivationScreen(
                 }
             }
 
-            // Centered Segmented Pill Tabs
+            // Centered Segmented Pill Tabs with animated icons & luxury highlights
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = DarkSurface,
-                    border = BorderStroke(1.dp, DarkDivider)
+                    border = BorderStroke(
+                        1.dp,
+                        if (selectedMethodTab == 1) {
+                            Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.42f)
+                        } else {
+                            accent.primary.copy(alpha = 0.34f)
+                        }
+                    ),
+                    shadowElevation = 6.dp
                 ) {
                     Row(
-                        modifier = Modifier.padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier.padding(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         SegmentedMethodPill(
                             title = "رایگان",
+                            icon = Icons.Filled.CardGiftcard,
                             selected = selectedMethodTab == 0,
+                            activeColor = SuccessGreen,
                             onClick = { selectedMethodTab = 0 },
                             modifier = Modifier.testTag("tab_free_activation")
                         )
                         SegmentedMethodPill(
                             title = "خرید دائمی",
+                            icon = Icons.Filled.WorkspacePremium,
                             selected = selectedMethodTab == 1,
+                            activeColor = Tak1LuxuryColors.GoldBright,
                             onClick = { selectedMethodTab = 1 },
                             modifier = Modifier.testTag("tab_paid_activation")
                         )
@@ -343,7 +371,14 @@ fun Tak1ActivationScreen(
                 item {
                     AnimatedContent(
                         targetState = selectedMethodTab,
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        transitionSpec = {
+                            (fadeIn(tween(260)) +
+                                slideInVertically(tween(260)) { it / 16 } +
+                                scaleIn(initialScale = 0.97f, animationSpec = tween(260))) togetherWith
+                                (fadeOut(tween(170)) +
+                                    slideOutVertically(tween(170)) { -it / 24 } +
+                                    scaleOut(targetScale = 0.98f, animationSpec = tween(170)))
+                        },
                         label = "activationMethodCard"
                     ) { tab ->
                         if (tab == 0) {
@@ -399,7 +434,6 @@ fun Tak1ActivationScreen(
                                     onAttemptPaidPurchase()
                                 }
                             },
-                            onRestorePurchases = onRestorePurchases,
                             onOpenDigitalReceipt = onOpenDigitalReceipt,
                             onOpenPurchaseHistory = onOpenPurchaseHistory
                         )
@@ -607,7 +641,7 @@ fun Tak1ActivationScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.HelpOutline,
+                                    imageVector = Icons.AutoMirrored.Filled.HelpOutline,
                                     contentDescription = "سوالات پرتکرار",
                                     tint = TextSecondary,
                                     modifier = Modifier.size(20.dp)
@@ -746,31 +780,57 @@ fun Tak1ActivationScreen(
 @Composable
 private fun SegmentedMethodPill(
     title: String,
+    icon: ImageVector,
     selected: Boolean,
+    activeColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val bgColor by animateColorAsState(
         targetValue = if (selected) DarkSurfaceElevated else Color.Transparent,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "pillBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) activeColor.copy(alpha = 0.55f) else Color.Transparent,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "pillBorder"
     )
     val textColor by animateColorAsState(
         targetValue = if (selected) TextPrimary else TextSecondary,
         label = "pillText"
     )
+    val iconColor by animateColorAsState(
+        targetValue = if (selected) activeColor else TextMuted,
+        label = "pillIcon"
+    )
+    val pillScale by animateFloatAsState(
+        targetValue = if (selected) 1.02f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "pillScale"
+    )
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(15.dp),
         color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
         modifier = modifier
-            .height(40.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .scale(pillScale)
+            .height(42.dp)
+            .clip(RoundedCornerShape(15.dp))
             .clickable(onClick = onClick)
     ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 20.dp),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.size(16.dp)
+            )
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelLarge,
@@ -793,21 +853,47 @@ private fun FreeReferralShowcaseCard(
     onCopyReferral: () -> Unit,
     onOpenFreeActivationSupport: () -> Unit
 ) {
+    val motionEnabled = rememberActivationMotionEnabled()
+    val phaseState = rememberActivationLoopPhaseState(
+        enabled = motionEnabled,
+        durationMillis = 5600,
+        label = "freeCardPhase"
+    )
     val stepsChevron by animateFloatAsState(
         targetValue = if (isStepsExpanded) 180f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "freeStepsChevron"
     )
 
+    val ctaInteractionSource = remember { MutableInteractionSource() }
+    val isCtaPressed by ctaInteractionSource.collectIsPressedAsState()
+    val ctaScale by animateFloatAsState(
+        targetValue = if (isCtaPressed) 0.97f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "freeCtaScale"
+    )
+
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(26.dp),
         color = DarkSurface,
-        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.36f)),
+        shadowElevation = 10.dp,
         modifier = Modifier
             .fillMaxWidth()
+            .animatedShimmerBorder(
+                colors = listOf(
+                    SuccessGreen.copy(alpha = 0.65f),
+                    accent.primary.copy(alpha = 0.55f),
+                    accent.secondary.copy(alpha = 0.45f),
+                    SuccessGreen.copy(alpha = 0.65f)
+                ),
+                cornerRadius = 26.dp,
+                strokeWidth = 1.3.dp,
+                phaseProvider = phaseState::value
+            )
             .testTag("free_redbank_activation_card")
     ) {
         Column {
-            // Gradient Top Header
+            // Animated Emerald & Aurora Hero Header
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -815,158 +901,277 @@ private fun FreeReferralShowcaseCard(
                         Brush.linearGradient(
                             colors = listOf(
                                 accent.pillBg,
-                                accent.primary.copy(alpha = 0.22f)
+                                DarkSurfaceElevated,
+                                SuccessGreen.copy(alpha = 0.14f)
                             )
                         )
                     )
-                    .padding(horizontal = 16.dp, vertical = 16.dp)
             ) {
+                AuroraMeshCardBackground(
+                    primaryColor = accent.primary,
+                    secondaryColor = accent.secondary,
+                    highlightColor = SuccessGreen,
+                    phaseProvider = phaseState::value,
+                    modifier = Modifier.matchParentSize()
+                )
+
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(accent.gradient),
-                            contentAlignment = Alignment.Center
+                        OrbitalHaloIconBadge(
+                            primaryColor = SuccessGreen,
+                            secondaryColor = accent.primary,
+                            phaseProvider = phaseState::value,
+                            size = 46.dp
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.WorkspacePremium,
-                                contentDescription = "فعال‌سازی رایگان",
-                                tint = Color.White,
-                                modifier = Modifier.size(24.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = listOf(accent.primary, SuccessGreen)
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CardGiftcard,
+                                    contentDescription = "فعال‌سازی رایگان",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(23.dp)
+                                )
+                            }
                         }
-                        Column {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
                                 text = "فعال‌سازی رایگان TAK1",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                text = "با معرف ردبانک ${Tak1RedBankConfig.REFERRAL_CODE}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = SuccessGreen,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "با معرف ردبانک ${Tak1RedBankConfig.REFERRAL_CODE}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
                     }
 
                     Surface(
                         shape = CircleShape,
-                        color = SuccessGreen.copy(alpha = 0.2f)
+                        color = SuccessGreen.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.55f))
                     ) {
-                        Text(
-                            text = "۱۰۰٪ رایگان",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SuccessGreen,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .graphicsLayer {
+                                        val s = if (motionEnabled) {
+                                            0.88f + 0.24f * ((sin(phaseState.value * 4f * PI.toFloat()) + 1f) * 0.5f)
+                                        } else {
+                                            1f
+                                        }
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                                    .clip(CircleShape)
+                                    .background(SuccessGreen)
+                            )
+                            Text(
+                                text = "۱۰۰٪ رایگان",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SuccessGreen,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
 
-            HorizontalDivider(color = accent.primary.copy(alpha = 0.18f), thickness = 1.dp)
+            HorizontalDivider(
+                color = SuccessGreen.copy(alpha = 0.24f),
+                thickness = 1.dp
+            )
 
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (!isActivated && freeRequestStatus != Tak1FreeRequestStatus.NOT_SUBMITTED) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = DarkSurfaceElevated,
+                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "وضعیت درخواست: ${freeRequestStatus.persianLabel}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Bolt,
+                                contentDescription = null,
+                                tint = accent.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "وضعیت درخواست: ${freeRequestStatus.persianLabel}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
 
-                // Quick action row (Download + Copy Referral)
+                // Quick action row (Download + Copy Referral with interactive copied feedback)
+                val copyBorderColor by animateColorAsState(
+                    targetValue = if (referralCopied) SuccessGreen else accent.primary.copy(alpha = 0.35f),
+                    label = "copyBorderColor"
+                )
+                val copyBgColor by animateColorAsState(
+                    targetValue = if (referralCopied) SuccessGreen.copy(alpha = 0.14f) else DarkSurfaceElevated.copy(alpha = 0.7f),
+                    label = "copyBgColor"
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(
                         onClick = onOpenDownload,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(1.dp, DarkDivider),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = DarkSurfaceElevated.copy(alpha = 0.65f)
+                        ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .height(50.dp)
                             .testTag("open_redbank_download_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                             contentDescription = "دانلود ردبانک",
                             tint = accent.primary,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("دانلود ردبانک", color = TextPrimary, maxLines = 1)
+                        Text(
+                            text = "دانلود ردبانک",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
                     }
 
                     OutlinedButton(
                         onClick = onCopyReferral,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, DarkDivider),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.1.dp, copyBorderColor),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = copyBgColor
+                        ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .height(50.dp)
                             .testTag("copy_referral_code_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.ContentCopy,
-                            contentDescription = "کپی کد معرف i2977",
-                            tint = accent.secondary,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        AnimatedContent(
+                            targetState = referralCopied,
+                            label = "copyReferralIcon"
+                        ) { copied ->
+                            Icon(
+                                imageVector = if (copied) Icons.Filled.CheckCircle else Icons.Filled.ContentCopy,
+                                contentDescription = "کپی کد معرف i2977",
+                                tint = if (copied) SuccessGreen else accent.secondary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (referralCopied) "کپی شد!" else "کد معرف: ${Tak1RedBankConfig.REFERRAL_CODE}",
-                            color = TextPrimary,
+                            color = if (referralCopied) SuccessGreen else TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1
                         )
                     }
                 }
 
-                // Collapsible 4-Step Guide inside Free Card
+                // Collapsible 4-Step Interactive Timeline inside Free Card
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = DarkSurfaceElevated,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isStepsExpanded) accent.primary.copy(alpha = 0.42f) else DarkDivider
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
+                                .heightIn(min = 50.dp)
                                 .clickable(onClick = onToggleSteps)
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
                                 .testTag("free_steps_toggle"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = "مراحل دریافت کد رایگان",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Medium
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(accent.primary.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.WorkspacePremium,
+                                        contentDescription = null,
+                                        tint = accent.primary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "مراحل دریافت کد رایگان",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                             Icon(
                                 imageVector = Icons.Filled.KeyboardArrowDown,
                                 contentDescription = if (isStepsExpanded) "بستن مراحل" else "نمایش مراحل",
@@ -979,51 +1184,101 @@ private fun FreeReferralShowcaseCard(
 
                         AnimatedVisibility(
                             visible = isStepsExpanded,
-                            enter = expandVertically() + fadeIn(),
+                            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
                             exit = shrinkVertically() + fadeOut()
                         ) {
                             Column(
-                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
                             ) {
-                                ActivationCheckRow(
+                                HorizontalDivider(
+                                    color = DarkDivider,
+                                    thickness = 0.8.dp,
+                                    modifier = Modifier.padding(bottom = 10.dp)
+                                )
+                                FreeTimelineStepRow(
+                                    stepNumber = "۱",
                                     text = "۱. دانلود و نصب برنامه ردبانک",
-                                    accentColor = accent.primary
+                                    accentColor = accent.primary,
+                                    showConnector = true
                                 )
-                                ActivationCheckRow(
+                                FreeTimelineStepRow(
+                                    stepNumber = "۲",
                                     text = "۲. ثبت‌نام با کد معرف ${Tak1RedBankConfig.REFERRAL_CODE}",
-                                    accentColor = accent.primary
+                                    accentColor = accent.secondary,
+                                    showConnector = true
                                 )
-                                ActivationCheckRow(
+                                FreeTimelineStepRow(
+                                    stepNumber = "۳",
                                     text = "۳. ارسال نام و شماره در پشتیبانی برنامه",
-                                    accentColor = accent.primary
+                                    accentColor = SuccessGreen,
+                                    showConnector = true
                                 )
-                                ActivationCheckRow(
+                                FreeTimelineStepRow(
+                                    stepNumber = "۴",
                                     text = "۴. دریافت و وارد کردن کد ۱۲ رقمی زیر",
-                                    accentColor = accent.primary
+                                    accentColor = accent.primary,
+                                    showConnector = false
                                 )
                             }
                         }
                     }
                 }
 
+                // Shimmering Gradient Primary CTA
                 Button(
                     onClick = onOpenFreeActivationSupport,
+                    interactionSource = ctaInteractionSource,
+                    contentPadding = PaddingValues(0.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = accent.primary,
+                        containerColor = Color.Transparent,
                         contentColor = Color.White
                     ),
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(22.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp)
+                        .scale(ctaScale)
+                        .height(52.dp)
                         .testTag("open_free_support_button")
                 ) {
-                    Text(
-                        text = "ثبت درخواست فعال‌سازی رایگان",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        accent.primary,
+                                        accent.secondary,
+                                        SuccessGreen.copy(alpha = 0.88f)
+                                    )
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ShimmerSheenOverlay(
+                            phaseProvider = phaseState::value,
+                            sheenColor = Color.White,
+                            cornerRadius = 22.dp,
+                            modifier = Modifier.matchParentSize()
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "ثبت درخواست فعال‌سازی رایگان",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1039,32 +1294,41 @@ private fun PaidPermanentShowcaseCard(
     onToggleFeatures: () -> Unit,
     onRetryFetchProduct: () -> Unit
 ) {
+    val motionEnabled = rememberActivationMotionEnabled()
+    val phaseState = rememberActivationLoopPhaseState(
+        enabled = motionEnabled,
+        durationMillis = 6200,
+        label = "paidLuxuryPhase"
+    )
     val featuresChevron by animateFloatAsState(
         targetValue = if (isFeaturesExpanded) 180f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "paidFeaturesChevron"
     )
     val product = billingAvailability.productDetails
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(26.dp),
         color = Tak1LuxuryColors.DeepObsidian,
-        border = BorderStroke(
-            1.2.dp,
-            Brush.linearGradient(
-                colors = listOf(
-                    Tak1LuxuryColors.GoldBright.copy(alpha = 0.72f),
-                    Tak1LuxuryColors.GoldDeep.copy(alpha = 0.45f),
-                    Tak1LuxuryColors.SilverPrimary.copy(alpha = 0.38f)
-                )
-            )
-        ),
-        shadowElevation = 10.dp,
+        shadowElevation = 14.dp,
         modifier = Modifier
             .fillMaxWidth()
+            .animatedShimmerBorder(
+                colors = listOf(
+                    Tak1LuxuryColors.GoldBright.copy(alpha = 0.82f),
+                    Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.55f),
+                    Tak1LuxuryColors.GoldDeep.copy(alpha = 0.50f),
+                    Tak1LuxuryColors.SilverPrimary.copy(alpha = 0.45f),
+                    Tak1LuxuryColors.GoldBright.copy(alpha = 0.78f)
+                ),
+                cornerRadius = 26.dp,
+                strokeWidth = 1.4.dp,
+                phaseProvider = phaseState::value
+            )
             .testTag("paid_activation_card")
     ) {
         Column {
-            // Luxury Obsidian + Gold Top Header
+            // Luxury Obsidian + Animated Liquid Gold Top Header
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1077,33 +1341,46 @@ private fun PaidPermanentShowcaseCard(
                             )
                         )
                     )
-                    .padding(horizontal = 16.dp, vertical = 18.dp)
             ) {
+                GoldLuxuryCardCanvas(
+                    phaseProvider = phaseState::value,
+                    modifier = Modifier.matchParentSize()
+                )
+
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Tak1LuxuryColors.DeepObsidian,
-                            border = BorderStroke(1.5.dp, Tak1LuxuryColors.GoldPrimary)
+                        OrbitalHaloIconBadge(
+                            primaryColor = Tak1LuxuryColors.GoldBright,
+                            secondaryColor = Tak1LuxuryColors.GoldPrimary,
+                            phaseProvider = phaseState::value,
+                            size = 50.dp
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_planyar_foreground_1795788398189),
-                                contentDescription = "لوگوی همراه تک۱",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = Tak1LuxuryColors.DeepObsidian,
+                                border = BorderStroke(1.5.dp, Tak1LuxuryColors.GoldBright)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_planyar_foreground_1795788398189),
+                                    contentDescription = "لوگوی همراه تک۱",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                )
+                            }
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
                                 text = "هوش مصنوعی همراه تک۱",
                                 style = MaterialTheme.typography.titleSmall,
@@ -1113,7 +1390,8 @@ private fun PaidPermanentShowcaseCard(
                             Text(
                                 text = "یک‌بار خرید، دسترسی دائمی",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Tak1LuxuryColors.SilverPrimary
+                                color = Tak1LuxuryColors.SilverPrimary,
+                                fontWeight = FontWeight.Medium
                             )
                         }
                     }
@@ -1121,20 +1399,34 @@ private fun PaidPermanentShowcaseCard(
                     Surface(
                         shape = CircleShape,
                         color = Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.5f))
+                        border = BorderStroke(1.dp, Tak1LuxuryColors.GoldBright.copy(alpha = 0.58f))
                     ) {
-                        Text(
-                            text = if (billingAvailability.isTestMode) "مایکت • آزمایشی" else "مایکت",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Tak1LuxuryColors.GoldBright,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Verified,
+                                contentDescription = null,
+                                tint = Tak1LuxuryColors.GoldBright,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = if (billingAvailability.isTestMode) "مایکت • آزمایشی" else "مایکت",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Tak1LuxuryColors.GoldBright,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
 
-            HorizontalDivider(color = Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.28f), thickness = 1.dp)
+            HorizontalDivider(
+                color = Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.34f),
+                thickness = 1.dp
+            )
 
             Column(
                 modifier = Modifier
@@ -1149,116 +1441,185 @@ private fun PaidPermanentShowcaseCard(
                     fontWeight = FontWeight.Medium
                 )
 
-                // Live Real Store Price Box (never shows hardcoded/fake prices)
+                // Kinetic Obsidian Price Plaque (never shows hardcoded/fake prices)
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = Tak1LuxuryColors.ObsidianElevated,
-                    border = BorderStroke(1.dp, Tak1LuxuryColors.HairlineBorder),
+                    border = BorderStroke(
+                        1.dp,
+                        Brush.linearGradient(
+                            colors = listOf(
+                                Tak1LuxuryColors.GoldBright.copy(alpha = 0.45f),
+                                Tak1LuxuryColors.HairlineBorder,
+                                Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.30f)
+                            )
+                        )
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("paid_price_box")
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "قیمت رسمی محصول در مایکت",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Tak1LuxuryColors.SilverMuted
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            when {
-                                billingAvailability.isLoadingProduct -> {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        CircularProgressIndicator(
-                                            color = Tak1LuxuryColors.GoldBright,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = "در حال دریافت قیمت از مایکت...",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Tak1LuxuryColors.SilverPrimary
-                                        )
-                                    }
-                                }
-
-                                product?.priceFormatted != null -> {
-                                    Text(
-                                        text = buildString {
-                                            append(product.priceFormatted)
-                                            if (!product.currencyCode.isNullOrBlank() &&
-                                                !product.priceFormatted.contains(product.currencyCode)
-                                            ) {
-                                                append(" ${product.currencyCode}")
-                                            }
-                                        },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = Tak1LuxuryColors.GoldBright,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-
-                                else -> {
-                                    Text(
-                                        text = "قیمت پس از اتصال به مایکت نمایش داده می‌شود",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Tak1LuxuryColors.SilverMuted
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        ShimmerSheenOverlay(
+                            phaseProvider = phaseState::value,
+                            sheenColor = Tak1LuxuryColors.GoldBright,
+                            cornerRadius = 18.dp,
+                            modifier = Modifier.matchParentSize()
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.45f)),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Diamond,
+                                        contentDescription = null,
+                                        tint = Tak1LuxuryColors.GoldBright,
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
-                        }
 
-                        if (!billingAvailability.isLoadingProduct && billingAvailability.isConfigured && product == null) {
-                            TextButton(
-                                onClick = onRetryFetchProduct,
-                                modifier = Modifier.testTag("paid_retry_fetch_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = "تلاش مجدد",
-                                    tint = Tak1LuxuryColors.GoldBright,
-                                    modifier = Modifier.size(16.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "قیمت رسمی محصول در مایکت",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Tak1LuxuryColors.SilverMuted
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("تلاش مجدد", color = Tak1LuxuryColors.GoldBright)
+                                Spacer(modifier = Modifier.height(3.dp))
+                                when {
+                                    billingAvailability.isLoadingProduct -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = Tak1LuxuryColors.GoldBright,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "در حال دریافت قیمت از مایکت...",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Tak1LuxuryColors.SilverPrimary
+                                            )
+                                        }
+                                    }
+
+                                    product?.priceFormatted != null -> {
+                                        Text(
+                                            text = buildString {
+                                                append(product.priceFormatted)
+                                                if (!product.currencyCode.isNullOrBlank() &&
+                                                    !product.priceFormatted.contains(product.currencyCode)
+                                                ) {
+                                                    append(" ${product.currencyCode}")
+                                                }
+                                            },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = Tak1LuxuryColors.GoldBright,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+
+                                    else -> {
+                                        Text(
+                                            text = "قیمت پس از اتصال به مایکت نمایش داده می‌شود",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Tak1LuxuryColors.SilverMuted
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (!billingAvailability.isLoadingProduct && billingAvailability.isConfigured && product == null) {
+                                TextButton(
+                                    onClick = onRetryFetchProduct,
+                                    modifier = Modifier.testTag("paid_retry_fetch_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = "تلاش مجدد",
+                                        tint = Tak1LuxuryColors.GoldBright,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("تلاش مجدد", color = Tak1LuxuryColors.GoldBright)
+                                }
+                            } else if (product?.priceFormatted != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = SuccessGreen.copy(alpha = 0.14f),
+                                    border = BorderStroke(0.8.dp, SuccessGreen.copy(alpha = 0.4f))
+                                ) {
+                                    Text(
+                                        text = "همیشگی",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SuccessGreen,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                // Collapsible Features Drawer inside Paid Card
+                // Collapsible Luxury Features Drawer inside Paid Card
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = Tak1LuxuryColors.ObsidianElevated,
-                    border = BorderStroke(1.dp, Tak1LuxuryColors.HairlineBorder),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isFeaturesExpanded) Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.45f) else Tak1LuxuryColors.HairlineBorder
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
+                                .heightIn(min = 50.dp)
                                 .clickable(onClick = onToggleFeatures)
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
                                 .testTag("paid_features_toggle"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = "امکانات خرید دائمی",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Tak1LuxuryColors.SilverPrimary,
-                                fontWeight = FontWeight.Medium
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = Tak1LuxuryColors.GoldBright,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "امکانات خرید دائمی",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Tak1LuxuryColors.SilverPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                             Icon(
                                 imageVector = Icons.Filled.KeyboardArrowDown,
                                 contentDescription = if (isFeaturesExpanded) "بستن امکانات" else "نمایش امکانات",
@@ -1271,23 +1632,31 @@ private fun PaidPermanentShowcaseCard(
 
                         AnimatedVisibility(
                             visible = isFeaturesExpanded,
-                            enter = expandVertically() + fadeIn(),
+                            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
                             exit = shrinkVertically() + fadeOut()
                         ) {
                             Column(
-                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(9.dp)
                             ) {
-                                ActivationCheckRow(
+                                HorizontalDivider(
+                                    color = Tak1LuxuryColors.HairlineBorder,
+                                    thickness = 0.8.dp,
+                                    modifier = Modifier.padding(bottom = 2.dp)
+                                )
+                                LuxuryFeatureRow(
+                                    icon = Icons.Filled.AutoAwesome,
                                     text = "برنامه‌ریزی و پاسخ‌گویی هوشمند دستیار TAK1",
                                     accentColor = Tak1LuxuryColors.GoldBright
                                 )
-                                ActivationCheckRow(
+                                LuxuryFeatureRow(
+                                    icon = Icons.Filled.VerifiedUser,
                                     text = "پرداخت یک‌باره و غیرمصرفی با تأیید رسمی مایکت",
                                     accentColor = Tak1LuxuryColors.GoldBright
                                 )
-                                ActivationCheckRow(
-                                    text = "رسید دیجیتال اختصاصی و بازیابی دائمی خرید",
+                                LuxuryFeatureRow(
+                                    icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                                    text = "رسید دیجیتال اختصاصی و دسترسی دائمی",
                                     accentColor = Tak1LuxuryColors.GoldBright
                                 )
                             }
@@ -1308,61 +1677,95 @@ private fun PaidPermanentActionsCard(
     feedbackMessage: String?,
     isFeedbackError: Boolean,
     onAttemptPaidPurchase: () -> Unit,
-    onRestorePurchases: () -> Unit,
     onOpenDigitalReceipt: () -> Unit,
     onOpenPurchaseHistory: () -> Unit
 ) {
+    val motionEnabled = rememberActivationMotionEnabled()
+    val phaseState = rememberActivationLoopPhaseState(
+        enabled = motionEnabled,
+        durationMillis = 4800,
+        label = "paidActionsPhase"
+    )
+    val purchaseInteractionSource = remember { MutableInteractionSource() }
+    val isPurchasePressed by purchaseInteractionSource.collectIsPressedAsState()
+    val purchaseScale by animateFloatAsState(
+        targetValue = if (isPurchasePressed) 0.97f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "paidPurchaseScale"
+    )
+
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         color = Tak1LuxuryColors.ObsidianCard,
-        border = BorderStroke(1.dp, Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.32f)),
+        border = BorderStroke(
+            1.1.dp,
+            Brush.linearGradient(
+                colors = listOf(
+                    Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.48f),
+                    Tak1LuxuryColors.HairlineBorder,
+                    Tak1LuxuryColors.GoldBright.copy(alpha = 0.36f)
+                )
+            )
+        ),
+        shadowElevation = 8.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("paid_actions_card")
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (billingAvailability.isTestMode) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.45f)),
+                    border = BorderStroke(1.dp, Tak1LuxuryColors.GoldPrimary.copy(alpha = 0.48f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("paid_test_mode_banner")
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top
                     ) {
-                        Text(
-                            text = "حالت پرداخت آزمایشی مایکت فعال است",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Tak1LuxuryColors.GoldBright,
-                            fontWeight = FontWeight.Bold
+                        Icon(
+                            imageVector = Icons.Filled.Bolt,
+                            contentDescription = null,
+                            tint = Tak1LuxuryColors.GoldBright,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .size(18.dp)
                         )
-                        Text(
-                            text = "بدون کسر وجه واقعی؛ پس از تأیید پرداخت آزمایشی، رسید دیجیتال نهایی به‌طور کامل نمایش داده می‌شود.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Tak1LuxuryColors.SilverPrimary
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "حالت پرداخت آزمایشی مایکت فعال است",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Tak1LuxuryColors.GoldBright,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "بدون کسر وجه واقعی؛ پس از تأیید پرداخت آزمایشی، رسید دیجیتال نهایی به‌طور کامل نمایش داده می‌شود.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Tak1LuxuryColors.SilverPrimary
+                            )
+                        }
                     }
                 }
             }
 
             if (isActivated && activationType == com.example.data.activation.Tak1ActivationType.PAID_PERMANENT) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = SuccessGreen.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(16.dp),
+                    color = SuccessGreen.copy(alpha = 0.15f),
+                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.55f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("paid_activated_success_banner")
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -1383,19 +1786,54 @@ private fun PaidPermanentActionsCard(
 
                 Button(
                     onClick = onOpenDigitalReceipt,
+                    contentPadding = PaddingValues(0.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Tak1LuxuryColors.GoldPrimary,
+                        containerColor = Color.Transparent,
                         contentColor = Tak1LuxuryColors.DeepObsidian
                     ),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp)
+                        .height(52.dp)
                         .testTag("view_digital_receipt_button")
                 ) {
-                    Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("مشاهده رسید دیجیتال", fontWeight = FontWeight.Bold)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        Tak1LuxuryColors.GoldBright,
+                                        Tak1LuxuryColors.GoldPrimary
+                                    )
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ShimmerSheenOverlay(
+                            phaseProvider = phaseState::value,
+                            sheenColor = Color.White,
+                            cornerRadius = 18.dp,
+                            modifier = Modifier.matchParentSize()
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Description,
+                                contentDescription = null,
+                                tint = Tak1LuxuryColors.DeepObsidian,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "مشاهده رسید دیجیتال",
+                                color = Tak1LuxuryColors.DeepObsidian,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
 
                 if (billingAvailability.isTestMode) {
@@ -1459,35 +1897,92 @@ private fun PaidPermanentActionsCard(
                     )
                 }
 
+                val isPurchaseButtonEnabled = billingAvailability.isReady && !isPurchaseInProgress
                 Button(
                     onClick = onAttemptPaidPurchase,
-                    enabled = billingAvailability.isReady && !isPurchaseInProgress,
+                    enabled = isPurchaseButtonEnabled,
+                    interactionSource = purchaseInteractionSource,
+                    contentPadding = PaddingValues(0.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Tak1LuxuryColors.GoldPrimary,
+                        containerColor = Color.Transparent,
                         contentColor = Tak1LuxuryColors.DeepObsidian,
                         disabledContainerColor = Tak1LuxuryColors.ObsidianElevated,
                         disabledContentColor = Tak1LuxuryColors.SilverMuted
                     ),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(20.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .scale(purchaseScale)
+                        .height(54.dp)
                         .testTag("paid_purchase_button")
                 ) {
-                    if (isPurchaseInProgress) {
-                        CircularProgressIndicator(
-                            color = Tak1LuxuryColors.DeepObsidian,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("در حال اتصال به مایکت...", fontWeight = FontWeight.Bold)
-                    } else {
-                        Text(
-                            text = if (billingAvailability.isTestMode) "خرید دائمی (آزمایشی)" else "خرید دائمی",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Bold
-                        )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(
+                                if (isPurchaseButtonEnabled) {
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            Tak1LuxuryColors.GoldBright,
+                                            Tak1LuxuryColors.GoldPrimary,
+                                            Tak1LuxuryColors.GoldBright.copy(alpha = 0.9f)
+                                        )
+                                    )
+                                } else {
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            Tak1LuxuryColors.ObsidianElevated,
+                                            Tak1LuxuryColors.ObsidianElevated
+                                        )
+                                    )
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isPurchaseButtonEnabled) {
+                            ShimmerSheenOverlay(
+                                phaseProvider = phaseState::value,
+                                sheenColor = Color.White,
+                                cornerRadius = 20.dp,
+                                modifier = Modifier.matchParentSize()
+                            )
+                        }
+                        if (isPurchaseInProgress) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = Tak1LuxuryColors.GoldBright,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "در حال اتصال به مایکت...",
+                                    color = Tak1LuxuryColors.SilverPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.WorkspacePremium,
+                                    contentDescription = null,
+                                    tint = if (isPurchaseButtonEnabled) Tak1LuxuryColors.DeepObsidian else Tak1LuxuryColors.SilverMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = if (billingAvailability.isTestMode) "خرید دائمی (آزمایشی)" else "خرید دائمی",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = if (isPurchaseButtonEnabled) Tak1LuxuryColors.DeepObsidian else Tak1LuxuryColors.SilverMuted,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1495,6 +1990,9 @@ private fun PaidPermanentActionsCard(
             OutlinedButton(
                 onClick = onOpenPurchaseHistory,
                 border = BorderStroke(1.dp, Tak1LuxuryColors.HairlineBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = Tak1LuxuryColors.ObsidianElevated.copy(alpha = 0.55f)
+                ),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1502,14 +2000,14 @@ private fun PaidPermanentActionsCard(
                     .testTag("paid_purchase_history_button")
             ) {
                 Icon(
-                    imageVector = Icons.Filled.ReceiptLong,
+                    imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
                     contentDescription = null,
-                    tint = Tak1LuxuryColors.SilverPrimary,
+                    tint = Tak1LuxuryColors.GoldPrimary,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "سوابق خرید و بازیابی",
+                    text = "سوابق خرید",
                     color = Tak1LuxuryColors.SilverPrimary,
                     fontWeight = FontWeight.Medium
                 )
@@ -1597,29 +2095,6 @@ private fun MyketSandboxCheckoutDialog(
                     Text("انصراف", color = Tak1LuxuryColors.SilverPrimary)
                 }
             }
-        )
-    }
-}
-
-@Composable
-private fun ActivationCheckRow(
-    text: String,
-    accentColor: Color
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Check,
-            contentDescription = null,
-            tint = accentColor,
-            modifier = Modifier.size(16.dp)
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary
         )
     }
 }

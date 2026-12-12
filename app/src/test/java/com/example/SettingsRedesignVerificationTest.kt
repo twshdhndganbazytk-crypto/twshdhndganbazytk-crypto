@@ -57,7 +57,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class SettingsRedesignVerificationTest {
 
     @get:Rule
@@ -237,8 +237,15 @@ class SettingsRedesignVerificationTest {
         composeTestRule.onNodeWithTag("settings_section_support").assertIsDisplayed().performClick()
         assertTrue(supportOpened)
 
-        // Legacy Settings controls must no longer exist inside SettingsScreen
+        // Legacy Settings controls & removed permissions card must no longer exist inside SettingsScreen
         composeTestRule.onNodeWithTag("settings_offline_ai_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_permissions_card").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_notif_permission_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_exact_alarm_permission_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_battery_permission_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_test_notification_button").assertDoesNotExist()
+        composeTestRule.onNodeWithText("وضعیت مجوزهای اعلان و آلارم دقیق").assertDoesNotExist()
+        composeTestRule.onNodeWithText("ارسال اعلان آزمایشی").assertDoesNotExist()
         composeTestRule.onNodeWithText("اعلان‌ها و یادآورها (AlarmManager)").assertDoesNotExist()
 
         composeTestRule.onNodeWithTag("subscreen_back_button").assertIsDisplayed().performClick()
@@ -401,5 +408,69 @@ class SettingsRedesignVerificationTest {
 
         composeTestRule.onNodeWithTag("subscreen_back_button").performClick()
         assertTrue(backClicked)
+    }
+
+    @Test
+    fun startupPermissionsDialog_displaysAllRequiredPermissionsAndPersistsPromptFlag() = runTest {
+        val prefsRepo = UserPreferencesRepository(context)
+        assertFalse(prefsRepo.preferencesFlow.first().startupPermissionsPrompted)
+
+        var completed = false
+        composeTestRule.setContent {
+            PlanYarTheme {
+                com.example.components.StartupPermissionsDialog(
+                    statusInspector = {
+                        com.example.notifications.AlarmPermissionStatus(
+                            notificationsAllowed = false,
+                            exactAlarmAllowed = false,
+                            batteryOptimizationIgnored = false,
+                            fullScreenIntentAllowed = true
+                        )
+                    },
+                    onComplete = { completed = true },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("startup_permissions_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("startup_perm_notif_row").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("startup_perm_exact_alarm_row").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("startup_perm_battery_row").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("تأیید مجوز اعلان‌ها").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("startup_permissions_dismiss_button").performScrollTo().assertIsDisplayed()
+
+        prefsRepo.setStartupPermissionsPrompted(true)
+        assertTrue(prefsRepo.preferencesFlow.first().startupPermissionsPrompted)
+        assertFalse(completed)
+    }
+
+    @Test
+    fun startupPermissionsDialog_whenAllGrantedCompletesCleanly() {
+        var completed = false
+        composeTestRule.setContent {
+            PlanYarTheme {
+                com.example.components.StartupPermissionsDialog(
+                    statusInspector = {
+                        com.example.notifications.AlarmPermissionStatus(
+                            notificationsAllowed = true,
+                            exactAlarmAllowed = true,
+                            batteryOptimizationIgnored = true,
+                            fullScreenIntentAllowed = true
+                        )
+                    },
+                    onComplete = { completed = true },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("همه مجوزها فعال شد • ورود به برنامه")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        assertTrue(completed)
     }
 }
